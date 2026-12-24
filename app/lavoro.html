@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lavoro · TraveMaestra</title>
+<link rel="stylesheet" href="stile.css">
+<script type="module" src="lavoro.js"></script>
+</head>
+<body class="lavoro">
+<header><h1>TraveMaestra</h1><nav><a href="lavoro.html" aria-current="page">Lavoro</a> <a href="./">Calcolo</a> <a href="spazio.html">Spazio 3D</a> <a href="libreria.html">Libreria</a> <a href="unita.html">Unità di misura</a></nav><span id="titolo-lavoro"></span></header>
+
+<div class="nastro">
+  <div role="tablist" id="schede" aria-label="Gruppi di comandi"></div>
+  <div id="comandi" class="barra" role="toolbar" aria-label="Comandi"></div>
+  <p id="aiuto-comando" role="status"></p>
+</div>
+
+<div class="lavoro-corpo">
+  <aside id="albero" aria-label="Progetto"></aside>
+  <main>
+    <div role="tablist" id="finestre" aria-label="Finestre">
+      <button role="tab" data-finestra="disegno" aria-selected="true">Disegno</button>
+      <button role="tab" data-finestra="modello">Modello</button>
+      <button role="tab" data-finestra="verifiche">Verifiche</button>
+      <button role="tab" data-finestra="studio">Studio</button>
+    </div>
+    <div id="vista" tabindex="0"></div>
+    <p id="coordinate" aria-live="polite"></p>
+  </main>
+  <aside id="proprieta" aria-label="Proprietà"></aside>
+</div>
+
+<footer class="comando">
+  <div id="note" aria-label="Note del programma"></div>
+  <form id="riga"><label>Comando <input id="comando" autocomplete="off" spellcheck="false" placeholder="aiuto · piano Primo 3,2 · filo 5,0 · trave F1 F2 · solaio F1 F5 y"></label></form>
+  <pre id="eco" aria-live="polite"></pre>
+</footer>
+
+<dialog id="guidata">
+  <form method="dialog" id="guidata-form">
+    <h2>Nuovo lavoro <span id="guidata-passo"></span></h2>
+    <fieldset data-passo="1"><legend>1. Norma</legend>
+      <label>Titolo <input name="titolo" value="Edificio in c.a."></label>
+      <label>Norma <select name="norma"><option>NTC 2018</option><option disabled>Eurocodici (in arrivo)</option></select></label>
+      <p class="nota">La norma decide coefficienti, combinazioni e verifiche. Le NTC 2018 sono il D.M. 17 gennaio 2018 con la Circolare n. 7 del 2019.</p>
+    </fieldset>
+    <fieldset data-passo="2" hidden><legend>2. Materiali</legend>
+      <label>Calcestruzzo <select name="cls"></select></label>
+      <label>Acciaio da armatura <select name="acciaio"><option>B450C</option><option>B450A</option></select></label>
+      <p class="nota">In zona sismica l'acciaio deve essere B450C (NTC 2018 §11.3.2.1). Le grandezze di ogni classe sono nella Libreria, scheda Materiali.</p>
+    </fieldset>
+    <fieldset data-passo="3" hidden><legend>3. Sito e georeferenziazione</legend>
+      <label>Località <input name="nome" placeholder="per esempio Padova"></label>
+      <label>Latitudine [°] <input name="lat" type="number" step="any" placeholder="45,4064"></label>
+      <label>Longitudine [°] <input name="lon" type="number" step="any" placeholder="11,8768"></label>
+      <label>Quota sul mare [m] <input name="quota" type="number" step="any" value="0"></label>
+      <label>Rotazione del nord [°] <input name="nord" type="number" step="any" value="0"></label>
+      <label>Sistema di coordinate <select name="crs"><option value="EPSG:6707">RDN2008 / UTM 32N (EPSG:6707)</option><option value="EPSG:6708">RDN2008 / UTM 33N (EPSG:6708)</option><option value="EPSG:25832">ETRS89 / UTM 32N (EPSG:25832)</option><option value="EPSG:25833">ETRS89 / UTM 33N (EPSG:25833)</option><option value="EPSG:4326">WGS84 geografiche (EPSG:4326)</option></select></label>
+      <p class="nota">Le coordinate servono a due cose: posizionare il modello quando si esporta in IFC, così si sovrappone al modello architettonico nei programmi BIM, e ricavare dal sito i parametri del sisma, del vento e della neve.</p>
+    </fieldset>
+    <fieldset data-passo="4" hidden><legend>4. Piani e campate</legend>
+      <label>Campate in x [m] <input name="lx" value="5; 5"></label>
+      <label>Campate in y [m] <input name="ly" value="4,5"></label>
+      <label>Altezze di interpiano [m] <input name="h" value="3,2; 3"></label>
+      <label><input type="checkbox" name="vuoto"> Parti da un foglio vuoto (solo la fondazione)</label>
+      <p class="nota">Il programma disegna fili fissi, pilastri, travi e solai: poi si modifica tutto a mano.</p>
+    </fieldset>
+    <div class="barra">
+      <button type="button" id="guidata-indietro">Indietro</button>
+      <button type="button" id="guidata-avanti" class="primario">Avanti</button>
+      <button value="annulla" formnovalidate>Annulla</button>
+    </div>
+  </form>
+</dialog>
+</body>
+</html>

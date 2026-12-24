@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spazio 3D · TraveMaestra</title>
+<link rel="stylesheet" href="stile.css">
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/" } }</script>
+<script type="module" src="spazio.js"></script>
+</head>
+<body class="spazio">
+<header><h1>TraveMaestra</h1><nav><a href="lavoro.html">Lavoro</a> <a href="./">Calcolo</a> <a href="spazio.html" aria-current="page">Spazio 3D</a> <a href="libreria.html">Libreria</a> <a href="unita.html">Unità di misura</a></nav></header>
+<div class="barra" role="toolbar" aria-label="Strumenti di disegno">
+  <span class="gruppo" id="strumenti3d">
+    <button type="button" data-strumento="seleziona" aria-pressed="true" title="Seleziona (S)">Seleziona</button>
+    <button type="button" data-strumento="trave" title="Disegna aste in sequenza (T). Invio o Esc per finire">Trave</button>
+    <button type="button" data-strumento="pilastro" title="Clic su un punto: pilastro alto quanto il piano (P)">Pilastro</button>
+    <button type="button" data-strumento="controvento" title="Asta diagonale fra due punti (D)">Controvento</button>
+    <button type="button" data-strumento="vincolo" title="Clic su un nodo (V)">Vincolo</button>
+    <button type="button" data-strumento="carico" title="Clic su un'asta (C)">Carico</button>
+    <button type="button" data-strumento="cancella" title="Clic su un'asta (Canc)">Cancella</button>
+  </span>
+  <span class="gruppo">
+    <label>Quota del piano z [m] <input id="quota" type="number" value="0" step="0.5"></label>
+    <label>Altezza pilastri [m] <input id="altezza" type="number" value="3" step="0.1" min="0.1"></label>
+    <label>Passo griglia [m] <input id="passo" type="number" value="1" step="0.25" min="0.05"></label>
+  </span>
+  <span class="gruppo" id="opz3d">
+    <label>Sezione <select id="sezione"></select></label>
+    <label hidden data-per="vincolo">Vincolo <select id="tipoVincolo"><option>incastro</option><option>cerniera</option><option>carrello</option><option>libero</option></select></label>
+    <label hidden data-per="carico">q [kN/m] <input id="q" type="number" value="20" step="any"></label>
+  </span>
+  <span class="gruppo">
+    <button type="button" data-vista="alto">Dall'alto</button><button type="button" data-vista="fronte">Di fronte</button><button type="button" data-vista="lato">Di lato</button><button type="button" data-vista="3d">3D</button><button type="button" id="adatta" title="F">Adatta</button>
+  </span>
+  <span class="gruppo">
+    <button type="button" id="annulla3d" title="Ctrl+Z">Annulla</button><button type="button" id="ripeti3d" title="Ctrl+Y">Ripeti</button>
+    <button type="button" id="nuovo3d">Nuovo</button><button type="button" id="esempio3d">Edificio di esempio</button>
+    <button type="button" id="esporta3d">Esporta</button><label class="bottone">Importa<input id="importa3d" type="file" accept=".json,application/json" hidden></label>
+  </span>
+</div>
+<div class="spazio-corpo">
+  <div id="vista3d" tabindex="0" aria-label="Vista 3D del modello. Trascina per ruotare, rotellina per ingrandire, tasto destro per spostare"></div>
+  <aside id="pannello3d">
+    <h2>Layer</h2>
+    <ul id="layers"></ul>
+    <form id="nuovoLayer" class="riga"><input name="nome" placeholder="Nuovo layer" aria-label="Nome del nuovo layer"><button>Aggiungi</button></form>
+    <h2>Proprietà</h2>
+    <div id="proprieta"><p class="nota">Seleziona un'asta o un nodo per vederne e cambiarne i dati.</p></div>
+    <h2>Calcolo</h2>
+    <p class="nota">Il motore per ora calcola telai piani: scegli un piano verticale y = costante e mandalo al calcolo.</p>
+    <div class="riga"><select id="piano" aria-label="Piano verticale da calcolare"></select><button type="button" id="calcola3d" class="primario">Manda al calcolo</button></div>
+  </aside>
+</div>
+<footer class="comando">
+  <p id="coordinate" aria-live="off">x — · y — · z —</p>
+  <p id="messaggio" role="status">Scegli uno strumento, oppure scrivi un comando qui sotto. «aiuto» li elenca tutti.</p>
+  <form id="riga3d"><label>Comando <input id="comando" autocomplete="off" spellcheck="false" placeholder="es. trave, poi 0,0,3 e 5,0,3 · @5,0,0 relativo · vista alto · aiuto"></label></form>
+</footer>
+</body>
+</html>

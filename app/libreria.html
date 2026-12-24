@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Libreria · TraveMaestra</title>
+<link rel="stylesheet" href="stile.css">
+<script type="module" src="libreria.js"></script>
+</head>
+<body>
+<header><h1>TraveMaestra</h1><nav><a href="lavoro.html">Lavoro</a> <a href="./">Calcolo</a> <a href="spazio.html">Spazio 3D</a> <a href="libreria.html" aria-current="page">Libreria</a> <a href="unita.html">Unità di misura</a></nav></header>
+<main class="testo">
+  <p>Schede di teoria da provare con le mani: cambia i numeri e guarda che cosa succede. Ogni scheda dice anche a che cosa serve nel calcolo vero.</p>
+  <ul>
+    <li><a href="#mohr">Cerchio di Mohr</a></li>
+    <li><a href="#tre-momenti">Equazione dei tre momenti</a></li>
+    <li><a href="#quattro-momenti">Metodo dei quattro momenti (telai)</a></li>
+    <li><a href="#schemi">Schemi notevoli</a></li>
+    <li><a href="#sezione">Geometria delle masse</a></li>
+    <li><a href="#grafico">Metodo grafico: poligono funicolare</a></li>
+    <li><a href="#materiali">Materiali per il cemento armato</a></li>
+    <li><a href="#legno">Trave in legno</a></li>
+  </ul>
+
+  <section id="mohr">
+    <h2>Cerchio di Mohr</h2>
+    <p><strong>Il problema.</strong> In un punto di una trave agiscono una tensione normale σ e una tangenziale τ. Se taglio il materiale lungo un'altra direzione, i valori cambiano. In quale direzione la trazione è massima? E il taglio?</p>
+    <p><strong>L'idea di Mohr (1882).</strong> Tutte le coppie (σ, τ) che si leggono ruotando il taglio stanno su un cerchio. Ruotare l'elemento di un angolo θ equivale a muoversi sul cerchio di 2θ.</p>
+    <div class="convertitore" id="mohr-dati">
+      <label>σx [MPa] <input type="number" name="sx" value="80" step="any"></label>
+      <label>σy [MPa] <input type="number" name="sy" value="-20" step="any"></label>
+      <label>τxy [MPa] <input type="number" name="txy" value="30" step="any"></label>
+      <label>Rotazione θ <input type="range" name="theta" min="0" max="180" value="0" step="0.5"></label>
+      <button type="button" id="mohr-anima">Anima la rotazione</button>
+      <button type="button" id="mohr-principali">Vai alle direzioni principali</button>
+    </div>
+    <div class="figura" id="mohr-figura"></div>
+    <p id="mohr-valori" role="status"></p>
+    <h3>Le formule</h3>
+    <p>Centro C = (σx + σy) / 2 · raggio R = √[((σx − σy) / 2)² + τxy²]</p>
+    <p>σθ = C + (σx − σy)/2 · cos 2θ + τxy · sin 2θ · τθ = −(σx − σy)/2 · sin 2θ + τxy · cos 2θ</p>
+    <p>Tensioni principali σ1,2 = C ± R, nella direzione tan 2θp = 2τxy / (σx − σy); il taglio massimo vale R ed è a 45° dalle direzioni principali.</p>
+    <p class="nota">In questo disegno τ positivo è verso il basso: così, se l'elemento ruota in senso antiorario, anche il punto sul cerchio gira in senso antiorario.</p>
+    <h3>Perché serve ancora</h3>
+    <ul>
+      <li><strong>Per capire:</strong> mostra in un colpo d'occhio che σ e τ non sono proprietà del punto ma della direzione in cui guardi, e che esistono sempre due direzioni senza taglio.</li>
+      <li><strong>Calcestruzzo:</strong> vicino agli appoggi taglio e flessione si combinano e la trazione principale è inclinata di circa 45°. Le fessure nascono perpendicolari a quella direzione: per questo servono staffe e ferri piegati.</li>
+      <li><strong>Acciaio:</strong> quando σ e τ agiscono insieme, per esempio nell'anima di una trave, si confronta con la resistenza una tensione equivalente costruita dalle tensioni principali (criterio di von Mises, NTC 2018 § 4.2.4.1.2, da ricontrollare sul testo).</li>
+      <li><strong>Terreni:</strong> la rottura si studia confrontando i cerchi di Mohr con la retta di Mohr-Coulomb; è la base delle prove di laboratorio geotecniche.</li>
+      <li><strong>Programmi a elementi finiti:</strong> le mappe delle «tensioni principali» di piastre e pareti sono il cerchio di Mohr calcolato in ogni punto. Saperlo leggere permette di capire se un risultato ha senso.</li>
+    </ul>
+    <p>Approfondire: <a href="https://it.wikipedia.org/wiki/Cerchio_di_Mohr">Cerchio di Mohr su Wikipedia</a> · <a href="https://en.wikipedia.org/wiki/Mohr%27s_circle">Mohr's circle (inglese, con le derivazioni)</a></p>
+  </section>
+
+  <section id="tre-momenti">
+    <h2>Equazione dei tre momenti</h2>
+    <p><strong>Il problema.</strong> Una trave continua su più appoggi è iperstatica: le equazioni dell'equilibrio non bastano. Clapeyron (1857) scelse come incognite i momenti sugli appoggi interni.</p>
+    <p><strong>L'idea.</strong> Taglia la trave sopra ogni appoggio: ottieni campate semplicemente appoggiate, caricate dal carico e dai momenti di estremità. Poi imponi che le due campate vicine ruotino dello stesso angolo sopra l'appoggio comune. Ogni appoggio dà un'equazione che lega tre momenti: il suo e quelli dei due vicini.</p>
+    <p>Per EI costante e carichi uniformi q:</p>
+    <p class="formula">M<sub>i−1</sub> L<sub>i</sub> + 2 M<sub>i</sub> (L<sub>i</sub> + L<sub>i+1</sub>) + M<sub>i+1</sub> L<sub>i+1</sub> = − (q<sub>i</sub> L<sub>i</sub>³ + q<sub>i+1</sub> L<sub>i+1</sub>³) / 4</p>
+    <p>Il termine noto viene dalle rotazioni di una trave appoggiata con carico uniforme, q L³ / (24 EI) per lato.</p>
+    <div class="convertitore" id="tm-dati">
+      <label>Campate [m] <input name="campate" value="5; 6; 4"></label>
+      <label>Carichi [kN/m] <input name="carichi" value="20; 20; 20"></label>
+      <button type="button" id="tm-calcolo">Apri nel calcolo</button>
+    </div>
+    <div id="tm-esito"></div>
+    <h3>Perché serve ancora</h3>
+    <ul>
+      <li>È il primo esempio di <strong>metodo delle forze</strong>: si scelgono le incognite iperstatiche e si impone la congruenza.</li>
+      <li>Risolve a mano travi e solai continui in pochi minuti: è il <strong>controllo rapido</strong> dei risultati di un programma.</li>
+      <li>Fa vedere perché caricare una campata sì e una no aumenta i momenti in mezzeria: la base delle disposizioni di carico più sfavorevoli.</li>
+    </ul>
+  </section>
+
+  <section id="quattro-momenti">
+    <h2>Metodo dei quattro momenti</h2>
+    <p><strong>Il problema.</strong> L'equazione dei tre momenti vale per le travi continue. Nei telai ci sono nodi in cui arrivano più aste, incastri e nodi che possono spostarsi. Serve una regola che valga per ogni asta, presa da sola.</p>
+    <p><strong>L'idea.</strong> È il metodo delle forze con le sconnessioni tutte a momento: si mettono cerniere negli incastri, nei doppi pendoli e nei nodi, e si prendono come incognite i momenti che lì agivano. Per ogni asta AB la rotazione di un estremo dipende da quattro momenti: i due momenti d'estremità incogniti M<sub>A</sub>, M<sub>B</sub> e i due momenti d'incastro perfetto μ<sub>A</sub>, μ<sub>B</sub> dovuti al carico (i casi notevoli). Da qui il nome.</p>
+    <p class="formula">φ<sub>A</sub> = L / (6EJ) · [ 2 (M<sub>A</sub> − μ<sub>A</sub>) − (M<sub>B</sub> − μ<sub>B</sub>) ] + δ / L</p>
+    <p class="formula">φ<sub>B</sub> = L / (6EJ) · [ 2 (M<sub>B</sub> − μ<sub>B</sub>) − (M<sub>A</sub> − μ<sub>A</sub>) ] + δ / L</p>
+    <p>Qui momenti e rotazioni sono positivi se orari e δ/L è la rotazione della corda quando un estremo si sposta di δ rispetto all'altro. Nei libri e nei corsi i segni cambiano: conta usarne uno solo dall'inizio alla fine.</p>
+    <p><strong>Le equazioni.</strong> Si scrive una condizione per ogni incognita:</p>
+    <ul>
+      <li><strong>congruenza:</strong> in un incastro la rotazione è nulla; in un nodo tutte le aste ruotano dello stesso angolo;</li>
+      <li><strong>equilibrio alla rotazione</strong> di ogni nodo con tre o più aste: la somma dei momenti d'estremità è uguale alla coppia applicata;</li>
+      <li><strong>equilibrio alla traslazione</strong> se i nodi si spostano (telaio a nodi spostabili): i tagli dei ritti equilibrano le forze orizzontali.</li>
+    </ul>
+    <p><strong>Prova sui casi noti</strong> (carico uniforme q, luce L):</p>
+    <ul>
+      <li>incastro e incastro: con M<sub>A</sub> = μ<sub>A</sub> e M<sub>B</sub> = μ<sub>B</sub> le due rotazioni sono nulle, quindi i momenti agli estremi valgono qL²/12;</li>
+      <li>incastro in A e appoggio in B: M<sub>B</sub> = 0 e φ<sub>A</sub> = 0 danno M<sub>A</sub> = μ<sub>A</sub> − μ<sub>B</sub>/2, cioè qL²/8 in valore assoluto;</li>
+      <li>trave appoggiata: M<sub>A</sub> = M<sub>B</sub> = 0 dà φ<sub>A</sub> = qL³/(24EJ), la rotazione d'appoggio che si trova in ogni prontuario.</li>
+    </ul>
+    <p><strong>Ipotesi:</strong> aste snelle a sezione costante, deformabilità per sforzo normale e per taglio trascurate (EA e GA infiniti), carichi non applicati nei nodi.</p>
+    <h3>Lista di controllo prima di fare i conti</h3>
+    <ul>
+      <li>Quante volte è iperstatica la struttura? I nodi sono fissi o spostabili?</li>
+      <li>Ci sono sbalzi da ridurre? Calcola la loro reazione e riportala sulla struttura come azione, con il verso cambiato.</li>
+      <li>Ci sono tratti inclinati, cedimenti o coppie nei nodi?</li>
+      <li>Hai scritto tutti i casi notevoli con il segno giusto e controllato ogni lunghezza?</li>
+      <li>Alla fine: verifica l'equilibrio dei nodi, cerca dove il taglio si annulla e calcola lì il momento massimo.</li>
+    </ul>
+    <p>Il programma risolve gli stessi telai con il metodo degli spostamenti: puoi controllare a mano i momenti nei nodi e confrontarli con quelli calcolati.</p>
+  </section>
+
+  <section id="schemi">
+    <h2>Schemi notevoli</h2>
+    <p>Le travi elementari che si usano come mattoni in ogni metodo: nei quattro momenti, nel metodo delle forze, nei controlli a mano. Il programma ricalcola ogni formula con il motore e i due risultati coincidono.</p>
+    <div class="convertitore" id="ab-dati">
+      <label>Schema <select name="schema"></select></label>
+      <label>Luce L [m] <input type="number" name="L" value="6" step="any" min="0.1"></label>
+      <label><span id="ab-etichetta">q [kN/m]</span> <input type="number" name="valore" value="10" step="any"></label>
+      <label>EJ [kNm²] <input type="number" name="EJ" value="11590" step="any" min="1"></label>
+      <button type="button" id="ab-calcolo">Apri nel calcolo</button>
+    </div>
+    <div id="ab-esito"></div>
+    <p class="nota">EJ = 11 590 kNm² corrisponde a un IPE 270 in acciaio (E = 210 000 MPa, J = 5790 cm⁴), lo stesso profilo usato nel calcolo.</p>
+  </section>
+
+  <section id="materiali">
+    <h2>Materiali per il cemento armato</h2>
+    <p>Scegli una classe di calcestruzzo e un acciaio: il programma ricava tutte le grandezze con le formule della norma e scrive accanto da dove vengono. Sono i numeri che entrano in ogni verifica e nel calcolo dei ferri.</p>
+    <div class="convertitore" id="mat-dati">
+      <label>Calcestruzzo <select name="cls"></select></label>
+      <label>γ<sub>c</sub> <select name="gc"><option value="1.5">1,5 (normale)</option><option value="1.4">1,4 (produzione controllata, §4.1.2.1.1.1)</option></select></label>
+      <label>Acciaio <select name="acciaio"></select></label>
+    </div>
+    <div id="mat-esito"></div>
+    <h3>Tutti gli acciai da armatura</h3>
+    <div id="mat-acciai"></div>
+    <p class="nota">Solo i valori delle NTC 2018 sono stati ricontrollati sul testo della norma. Gli altri servono per il confronto fra Paesi e restano «da verificare» finché qualcuno non li ricontrolla sulla norma originale.</p>
+  </section>
+
+  <section id="legno">
+    <h2>Trave in legno</h2>
+    <p>Il legno resiste meno quando il carico dura a lungo e quando è umido: per questo ogni resistenza si moltiplica per k<sub>mod</sub>, e le frecce crescono nel tempo con k<sub>def</sub>. Qui una trave appoggiata con carico uniforme, verificata passo per passo.</p>
+    <div class="convertitore" id="lg-dati">
+      <label>Classe <select name="classe"></select></label>
+      <label>b [mm] <input type="number" name="b" value="100" min="1" step="any"></label>
+      <label>h [mm] <input type="number" name="h" value="200" min="1" step="any"></label>
+      <label>L [m] <input type="number" name="L" value="4" min="0.1" step="any"></label>
+      <label>g<sub>k</sub> [kN/m] <input type="number" name="gk" value="1" step="any"></label>
+      <label>q<sub>k</sub> [kN/m] <input type="number" name="qk" value="2" step="any"></label>
+      <label>Classe di servizio <select name="servizio"><option value="1">1 (interno riscaldato)</option><option value="2">2 (coperto, non riscaldato)</option><option value="3">3 (esterno)</option></select></label>
+      <label>Durata del variabile <select name="durata"><option>permanente</option><option>lunga</option><option selected>media</option><option>breve</option><option>istantanea</option></select></label>
+      <label>ψ<sub>2</sub> <input type="number" name="psi2" value="0.3" step="0.1" min="0" max="1"></label>
+    </div>
+    <div id="lg-esito"></div>
+    <p class="nota">Coefficienti: γ<sub>M</sub> Tab. 4.4.III, k<sub>mod</sub> Tab. 4.4.IV, k<sub>def</sub> Tab. 4.4.V, limiti di freccia L/300 e L/200 dal §4.4.7 delle NTC 2018. I valori delle classi vengono da UNI EN 338 e UNI EN 14080 e sono da verificare sul testo. Con più azioni di durata diversa la norma vuole il k<sub>mod</sub> dell'azione più breve.</p>
+  </section>
+
+  <section id="sezione">
+    <h2>Geometria delle masse</h2>
+    <p><strong>A che cosa serve.</strong> Area, baricentro e momenti d'inerzia decidono quanto una sezione resiste e quanto si deforma: entrano nella formula di Navier σ = N/A + M·y/J, nella freccia e nell'instabilità. Si calcolano dividendo la sezione in rettangoli.</p>
+    <ol>
+      <li>Dividi la sezione in rettangoli; un foro è un rettangolo da sottrarre.</li>
+      <li>Baricentro: y<sub>G</sub> = Σ A<sub>i</sub> y<sub>i</sub> / Σ A<sub>i</sub>, cioè momento statico diviso area.</li>
+      <li>Momento d'inerzia di ogni rettangolo rispetto al proprio baricentro: b h³ / 12.</li>
+      <li>Trasporto al baricentro della sezione (Huygens-Steiner): J = Σ (J<sub>i</sub> + A<sub>i</sub> d<sub>i</sub>²).</li>
+      <li>Se la sezione non è simmetrica, il momento centrifugo J<sub>xy</sub> non è nullo e gli assi principali sono ruotati: si trovano con lo stesso cerchio di Mohr delle tensioni.</li>
+    </ol>
+    <div class="convertitore" id="gm-dati">
+      <label>Forma <select name="forma"><option value="rettangolo">Rettangolo</option><option value="T">Sezione a T</option><option value="doppioT">Doppio T</option><option value="L">Angolare a L</option><option value="C">Profilo a C</option><option value="scatolare">Scatolare</option></select></label>
+      <label>Misure [mm] <input name="misure" value="b 300; h 500"></label>
+    </div>
+    <div class="figura" id="gm-figura"></div>
+    <div id="gm-esito"></div>
+  </section>
+
+  <section id="grafico">
+    <h2>Metodo grafico: poligono funicolare</h2>
+    <p><strong>È scientifico?</strong> Sì. È l'equilibrio disegnato invece che scritto: ogni costruzione corrisponde esattamente alle equazioni della statica. L'unico limite è la precisione del disegno. Varignon lo introdusse nel 1725; Culmann ne fece una disciplina nel 1866 e Cremona lo estese alle travature reticolari. Con questo metodo si sono calcolati ponti, coperture e la torre Eiffel.</p>
+    <p><strong>Come funziona.</strong></p>
+    <ol>
+      <li><strong>Poligono delle forze:</strong> metti in fila i carichi, uno dopo l'altro, in scala.</li>
+      <li><strong>Polo:</strong> scegli un punto qualsiasi a distanza H dalla linea dei carichi e uniscilo agli estremi di ogni carico (i raggi).</li>
+      <li><strong>Poligono funicolare:</strong> sotto la trave disegna una spezzata con i lati paralleli ai raggi. È la forma che prenderebbe un filo appeso che porta quei carichi.</li>
+      <li><strong>Chiusura:</strong> unisci i punti del funicolare sopra i due appoggi. Il raggio parallelo a questa linea divide il carico totale nelle due reazioni.</li>
+      <li><strong>Momento:</strong> in ogni sezione M = H × distanza verticale fra funicolare e chiusura. Il funicolare è il diagramma del momento.</li>
+    </ol>
+    <div class="convertitore" id="fun-dati">
+      <label>Luce [m] <input type="number" name="L" value="6" step="any"></label>
+      <label>Forze x : P <input name="forze" value="2 : 30; 4,5 : 12"></label>
+      <label>Polo, distanza H <input type="range" name="H" min="10" max="120" value="40"></label>
+      <label>Polo, altezza <input type="range" name="h" min="-40" max="80" value="20"></label>
+    </div>
+    <div class="figura" id="fun-figura"></div>
+    <p id="fun-valori" role="status"></p>
+    <p><strong>Prova a muovere il polo:</strong> il funicolare cambia forma, ma i momenti no. Le scelte arbitrarie del disegno non cambiano il risultato fisico.</p>
+    <h3>Perché serve ancora</h3>
+    <ul>
+      <li>Fa vedere il momento come <strong>forma</strong>: un cavo appeso, un arco rovesciato. La curva delle pressioni negli archi in muratura è un funicolare.</li>
+      <li>Si usa oggi nella verifica di archi e volte esistenti e nella ricerca della forma di gusci e coperture.</li>
+      <li>Insegna a ragionare sull'equilibrio prima di fare i conti, e permette di controllare a occhio un diagramma.</li>
+    </ul>
+    <p>Approfondire: <a href="https://en.wikipedia.org/wiki/Graphic_statics">Graphic statics (Wikipedia, inglese)</a> · <a href="https://block.arch.ethz.ch/eq/">eQUILIBRIUM, ETH di Zurigo: lezioni interattive di statica grafica</a> · <a href="http://acg.media.mit.edu/people/simong/statics/data/index.html">Active Statics, MIT</a></p>
+  </section>
+</main>
+<footer>Testi scritti per TraveMaestra. Collegamenti controllati il 24 dicembre 2026.</footer>
+</body>
+</html>

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unità di misura · TraveMaestra</title>
+<link rel="stylesheet" href="stile.css">
+</head>
+<body>
+<header><h1>TraveMaestra</h1><nav><a href="lavoro.html">Lavoro</a> <a href="./">Calcolo</a> <a href="spazio.html">Spazio 3D</a> <a href="libreria.html">Libreria</a> <a href="unita.html" aria-current="page">Unità di misura</a></nav></header>
+<main class="testo">
+  <h2>Convertitore</h2>
+  <form class="convertitore" id="modulo">
+    <label>Grandezza <select name="grandezza"></select></label>
+    <label>Valore <input name="valore" type="number" step="any" value="1"></label>
+    <label>Da <select name="da"></select></label>
+    <button type="button" id="scambia">Scambia</button>
+    <label>A <select name="a"></select></label>
+  </form>
+  <p id="esito" role="status"></p>
+  <ol id="passaggi"></ol>
+
+  <h2>Schema da tenere vicino</h2>
+  <div class="scorri" tabindex="0"><table>
+    <thead><tr><th>Grandezza</th><th>Unità più usata</th><th>Uguaglianze utili</th></tr></thead>
+    <tbody>
+      <tr><td>Forza</td><td>kN</td><td>1 kN = 1000 N ≈ 102 kgf (circa un quintale)</td></tr>
+      <tr><td>Momento</td><td>kN·m</td><td>1 kN·m = 10⁶ N·mm = 100 kN·cm</td></tr>
+      <tr><td>Tensione</td><td>MPa</td><td>1 MPa = 1 N/mm² = 1000 kN/m² ≈ 10,2 kgf/cm²</td></tr>
+      <tr><td>Carico su un solaio</td><td>kN/m²</td><td>1 kN/m² ≈ 102 kgf/m²</td></tr>
+      <tr><td>Carico su una trave</td><td>kN/m</td><td>1 kN/m = 1 N/mm</td></tr>
+      <tr><td>Momento d'inerzia</td><td>cm⁴</td><td>1 cm⁴ = 10⁴ mm⁴ = 10⁻⁸ m⁴</td></tr>
+      <tr><td>Modulo di resistenza</td><td>cm³</td><td>1 cm³ = 10³ mm³ = 10⁻⁶ m³</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>Tre regole che evitano gli errori</h2>
+  <h3>1. Le potenze moltiplicano anche la conversione</h3>
+  <p>1 m = 100 cm, ma 1 m² = 100 × 100 = 10 000 cm². Per l'inerzia l'esponente è 4: 1 m⁴ = 100⁴ = 10⁸ cm⁴.</p>
+  <h3>2. Scegli un solo sistema e restaci</h3>
+  <p>Due scelte comode, da non mescolare:</p>
+  <ul>
+    <li><strong>N e mm:</strong> le tensioni escono direttamente in MPa.</li>
+    <li><strong>kN e m:</strong> le tensioni escono in kN/m²; dividi per 1000 per avere MPa. È il sistema usato dentro TraveMaestra.</li>
+  </ul>
+  <h3>3. Massa e forza non sono la stessa cosa</h3>
+  <p>Il chilogrammo misura la massa, il newton la forza. Il peso di 100 kg è 100 × 9,81 = 981 N, cioè circa 1 kN. Nei testi più vecchi si trovano kg/cm² e t: lì si intendono forze, cioè kgf e tf.</p>
+
+  <h2>Un esempio completo</h2>
+  <p>Trave IPE 270 con momento M = 67,5 kN·m e modulo di resistenza W = 428,9 cm³. Quanto vale la tensione σ = M / W?</p>
+  <ol>
+    <li>Scelgo N e mm.</li>
+    <li>M = 67,5 kN·m = 67,5 × 10⁶ N·mm.</li>
+    <li>W = 428,9 cm³ = 428,9 × 10³ mm³.</li>
+    <li>σ = 67 500 000 / 428 900 = 157,4 N/mm² = <strong>157,4 MPa</strong>.</li>
+  </ol>
+  <p>Controllo delle unità: N·mm / mm³ = N/mm². Se le unità non tornano, il calcolo è sbagliato anche quando il numero sembra ragionevole.</p>
+  <p>Il valore di W si ottiene dall'inerzia: W = I / (h/2) = 5790 / 13,5 = 428,9 cm³.</p>
+</main>
+<script type="module">
+  import { converti, grandezze, passaggi, scrivi } from "./unita.js";
+  const m = document.getElementById("modulo").elements, esito = document.getElementById("esito"), lista = document.getElementById("passaggi");
+  m.grandezza.append(...Object.keys(grandezze).map((n) => new Option(n)));
+  function unita() {
+    const u = Object.keys(grandezze[m.grandezza.value].unita);
+    for (const s of [m.da, m.a]) s.replaceChildren(...u.map((n) => new Option(n)));
+    m.da.selectedIndex = u.length > 3 ? 2 : 1; m.a.selectedIndex = 0;
+    calcola();
+  }
+  function calcola() {
+    const v = m.valore.valueAsNumber, [n, da, a] = [m.grandezza.value, m.da.value, m.a.value];
+    if (!Number.isFinite(v)) { esito.textContent = "Scrivi un numero."; return lista.replaceChildren(); }
+    esito.textContent = `${scrivi(v)} ${da} = ${scrivi(converti(n, v, da, a))} ${a}`;
+    lista.replaceChildren(...passaggi(n, v, da, a).map((t) => Object.assign(document.createElement("li"), { textContent: t })));
+  }
+  m.grandezza.onchange = unita;
+  for (const e of [m.valore, m.da, m.a]) e.oninput = calcola;
+  document.getElementById("scambia").onclick = () => { [m.da.value, m.a.value] = [m.a.value, m.da.value]; calcola(); };
+  document.getElementById("modulo").onsubmit = (e) => e.preventDefault();
+  m.grandezza.value = "Momento d'inerzia (I)";
+  unita();
+</script>
+</body>
+</html>

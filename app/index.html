@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TraveMaestra</title>
+<link rel="stylesheet" href="stile.css">
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <h1>TraveMaestra</h1>
+  <nav><a href="lavoro.html">Lavoro</a> <a href="./" aria-current="page">Calcolo</a> <a href="spazio.html">Spazio 3D</a> <a href="libreria.html">Libreria</a> <a href="unita.html">Unità di misura</a></nav>
+  <p id="stato" role="status">Avvio del motore…</p>
+</header>
+<main>
+  <section id="editor" aria-label="Script">
+    <div class="barra">
+      <label>Esempio <select id="esempi"></select></label>
+      <span class="spazio"></span>
+      <button id="ferma" hidden>Ferma</button>
+      <button id="calcola" class="primario" disabled>Calcola</button>
+    </div>
+    <aside id="spiegazione" hidden></aside>
+    <textarea id="script" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Script Python"></textarea>
+    <p id="errore" role="alert" hidden></p>
+    <pre id="uscita" hidden></pre>
+    <details>
+      <summary>Comandi disponibili</summary>
+      <dl>
+        <dt><code>m.asta((x1, z1), (x2, z2), "IPE 270")</code></dt><dd>Crea un'asta. Aggiungi <code>cerniera_inizio=True</code> o <code>cerniera_fine=True</code> per una cerniera.</dd>
+        <dt><code>m.vincolo((x, z), "incastro")</code></dt><dd>Anche: cerniera, carrello, carrello verticale, pattino.</dd>
+        <dt><code>m.carico_distribuito(t, -10)</code></dt><dd>kN per metro di asta; verso il basso è negativo.</dd>
+        <dt><code>m.forza_su_asta(t, 2, fz=-20)</code></dt><dd>Forza in kN a 2 m dall'inizio dell'asta.</dd>
+        <dt><code>m.forza_nodo((x, z), fx=5, fz=-20, m=3)</code></dt><dd>Forze in kN e momento in kNm su un nodo.</dd>
+        <dt><code>m.cedimento((x, z), dz=-0.01)</code></dt><dd>Spostamento imposto a un vincolo, in metri.</dd>
+        <dt><code>m.dividi_asta("A1", (x, z))</code></dt><dd>Crea un nodo su un'asta, per collegarne un'altra.</dd>
+        <dt><code>m.rimuovi_asta("A1")</code></dt><dd>Toglie un'asta e i suoi carichi.</dd>
+        <dt><code>m.togli_carichi("A1")</code></dt><dd>Toglie i carichi da un'asta, o da un nodo indicato con (x, z).</dd>
+        <dt><code>caso="Neve"</code></dt><dd>Aggiunto a un carico, lo mette in un caso separato. Poi: <code>m.calcola({"Neve": 1.5})</code>.</dd>
+      </dl>
+      <p>Profili per ora: IPE 220, IPE 270, IPE 330, HE 200 B.</p>
+    </details>
+  </section>
+  <section id="vista" aria-label="Struttura e risultati">
+    <div class="barra" id="strumenti" role="group" aria-label="Disegna con il mouse"></div>
+    <form class="barra opzioni" id="opzioni" hidden></form>
+    <p id="guida" hidden></p>
+    <div class="barra" id="scelta" role="group" aria-label="Che cosa mostrare"></div>
+    <div id="disegno"></div>
+    <p id="lettura">Passa il puntatore su un'asta per leggere i valori.</p>
+    <div id="risultati"></div>
+  </section>
+</main>
+<footer>Strumento didattico in costruzione: non usare i risultati per strutture reali.</footer>
+</body>
+</html>
