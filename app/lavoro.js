@@ -119,6 +119,7 @@ const SCHEDE = {
   Verifiche: [["Elementi", [
     C("Telai", "telai", "Calcolo dei telai piani con diagrammi e grafici.", () => vista(stato.attiva, "verifiche")),
     C("Travi c.a.", "verifica", "Flessione e taglio delle travi in c.a. (NTC 2018 §4.1): ferri e staffe proposti, sfruttamento e passi.", () => { stato.verifica = "ca"; vista(stato.attiva, "elementi"); }),
+    C("Calcola telai", "calcola", "Calcola tutti i telai piani con tre combinazioni SLU e porta l'inviluppo delle sollecitazioni nelle verifiche.", () => { if (!stato.finestre.includes("elementi")) vista(stato.attiva, "elementi"); calcolaTelai(); }),
     C("Aste acciaio", "sezioni", "Classe, resistenza e instabilità dei profili in acciaio (NTC 2018 §4.2), con i passi.", () => { stato.verifica = "acciaio"; vista(stato.attiva, "elementi"); }),
     C("Travi legno", "legno", "La verifica di una trave in legno è nella Libreria.", () => { location.href = "libreria.html#legno"; }),
   ]]],
@@ -325,32 +326,53 @@ function vistaVerifiche() {
   if (!telai.length) box.append(crea("p", { textContent: "Nessun telaio: disegna almeno una trave su due pilastri." }));
   return box;
 }
-// --- verifiche degli elementi: sollecitazioni scritte a mano (MEd, VEd, NEd), in attesa di leggerle dal calcolo dei telai ---
+// --- verifiche degli elementi: sollecitazioni dal calcolo dei telai (inviluppo) o scritte a mano, che hanno la precedenza ---
 const CARPENTERIA = () => stato.p.carpenteria ?? "S275";
-/** Verifica di un elemento con le sue sollecitazioni; null se mancano o se il materiale non ha ancora verifiche. */
-function verificaElemento(p, e) {
-  const s = e.soll, mat = e.materiale ?? "ca";
-  if (!s || !(Math.abs(s.MEd ?? 0) + Math.abs(s.VEd ?? 0) + Math.abs(s.NEd ?? 0) > 0)) return null;
-  if (mat === "ca" && p.travi.includes(e)) {
-    const sz = P.sezioneElemento(p, e), r = traveCA({ b: sz.b * 10, h: sz.h * 10, MEd: s.MEd ?? 0, VEd: s.VEd ?? 0, NEd: s.NEd ?? 0, cls: p.cls, acc: p.acciaio });
-    const fl = r.flessione, st = r.staffe, ps = r.progettoStaffe?.scelta;
+/** Il calcolo salvato vale solo se gli script dei telai sono gli stessi di quando è stato fatto. */
+const calcoloValido = (p) => !!p.calcolo && p.calcolo.firma === P.firmaCalcoli(p);
+/** Sollecitazioni da usare: a mano (campo per campo) oppure dall'inviluppo del calcolo, se ancora valido. */
+function sollecitazioni(p, e, valido = calcoloValido(p)) {
+  const a = e.soll ?? {}, c = valido ? e.sollCalc : null, mano = (k) => a[k] != null && a[k] !== "";
+  if (!c && !["MEd", "VEd", "NEd"].some(mano)) return null;
+  return {
+    mano: a, calc: c,
+    MEd: mano("MEd") ? [{ M: a.MEd, lato: "a mano", da: "scritto a mano" }] : c ? [{ M: c.Mpos, lato: "fibre inferiori tese", da: c.da.Mpos }, { M: c.Mneg, lato: "fibre superiori tese", da: c.da.Mneg }].filter((x) => x.M > 1e-9) : [],
+    VEd: mano("VEd") ? a.VEd : c?.VEd ?? 0,
+    NEd: mano("NEd") ? a.NEd : c ? (c.NEd > 1e-9 ? c.NEd : -c.Nt) : 0,
+    L0: a.L0, fonte: c && !["MEd", "VEd", "NEd"].every(mano) ? `inviluppo del calcolo (${c.telai.join(", ")})` : "scritte a mano",
+  };
+}
+/** Verifica di un elemento; null se mancano le sollecitazioni o se il materiale non ha ancora verifiche. */
+function verificaElemento(p, e, valido) {
+  const s = sollecitazioni(p, e, valido), mat = e.materiale ?? "ca", trave = p.travi.includes(e);
+  if (!s) return null;
+  const avvisiCalc = [];
+  if (s.calc && trave && !s.mano.NEd) avvisiCalc.push("Lo sforzo normale delle travi dal calcolo non entra nel taglio (σcp = 0): a favore di sicurezza se è di compressione.");
+  if (s.calc && !trave) avvisiCalc.push(`Pilastro in ${s.calc.telai.length} telai piani: N è la somma dei telai; i momenti sono per piano (${Object.entries(s.calc.piani).map(([t, v]) => `${t}: ${fmt(v.M)} kNm`).join("; ")}). La flessione deviata non è ancora trattata: qui il momento maggiore è applicato attorno all'asse forte, e non è a favore di sicurezza se agisce attorno all'asse debole.`);
+  if (s.calc) avvisiCalc.push("Inviluppo di tre combinazioni con un unico caso di variabili per tutto l'edificio: la disposizione a scacchiera non è ancora considerata.");
+  if (mat === "ca" && trave) {
+    const sz = P.sezioneElemento(p, e), casi = s.MEd.length ? s.MEd : [{ M: 0, lato: "", da: "" }];
+    const r = casi.map((m) => ({ m, r: traveCA({ b: sz.b * 10, h: sz.h * 10, MEd: m.M, VEd: s.VEd, NEd: trave && s.calc && !s.mano.NEd ? 0 : s.NEd, cls: p.cls, acc: p.acciaio }) }));
+    const ps = r[0].r.progettoStaffe?.scelta, st = r[0].r.staffe;
+    const ferri = r.map(({ m, r: x }) => `${x.barre.n} φ${x.barre.phi}${m.lato && m.lato !== "a mano" ? (m.lato.includes("inferiori") ? " inf." : " sup.") : " tesi"}`).join(" · ");
     return {
-      riassunto: `${r.barre.n} φ${r.barre.phi} tesi + ${r.montaggio.n} φ${r.montaggio.phi}${ps ? `; staffe φ${ps.phi}/${ps.s}` : ""}`,
-      sfruttamento: r.sfruttamento, dettaglio: `MRd ${fmt(fl.MRd)} kNm${st ? `, VRd ${fmt(st.VRd)} kN` : ""}`,
-      gruppi: [["Progetto dei ferri tesi", r.progetto.passi], ["Verifica a flessione con i ferri scelti (d = " + fmt(r.d, 1) + " mm)", fl.passi], ["Taglio senza staffe", r.senzaStaffe.passi], ...(r.progettoStaffe ? [["Progetto delle staffe", r.progettoStaffe.passi], ["Verifica a taglio con le staffe", st.passi]] : [])],
-      avvisi: r.avvisi,
+      riassunto: `${ferri}${ps ? `; staffe φ${ps.phi}/${ps.s}` : ""}`, sfruttamento: Math.max(...r.map((x) => x.r.sfruttamento)), fonte: s.fonte,
+      dettaglio: r.map(({ m, r: x }) => `MEd ${fmt(m.M)} kNm${m.lato ? ` (${m.lato}${m.da && m.da !== "scritto a mano" ? `, da ${m.da}` : ""})` : ""} → MRd ${fmt(x.flessione.MRd)} kNm`).join("; ") + (st ? `; VEd ${fmt(s.VEd)} kN → VRd ${fmt(st.VRd)} kN` : ""),
+      gruppi: [...r.flatMap(({ m, r: x }) => [[`Progetto dei ferri tesi${m.lato ? `, ${m.lato}` : ""}`, x.progetto.passi], [`Verifica a flessione con i ferri scelti (d = ${fmt(x.d, 1)} mm)`, x.flessione.passi]]), ["Taglio senza staffe", r[0].r.senzaStaffe.passi], ...(r[0].r.progettoStaffe ? [["Progetto delle staffe", r[0].r.progettoStaffe.passi], ["Verifica a taglio con le staffe", st.passi]] : [])],
+      avvisi: [...new Set(r.flatMap((x) => x.r.avvisi)), ...avvisiCalc],
     };
   }
   if (mat === "acciaio") {
     const nome = e.profilo ?? "IPE 270";
     if (!PROFILI_VERIFICA[nome]) throw new Error(`${nome}: geometria del profilo non ancora in archivio per le verifiche.`);
-    const L0 = s.L0 ?? (p.pilastri.includes(e) ? P.piano(p, e.piano).quota - (P.pianoSotto(p, e.piano)?.quota ?? 0) : 0);
-    const r = astaAcciaio({ profilo: nome, acciaio: CARPENTERIA(), NEd: s.NEd ?? 0, MEd: s.MEd ?? 0, VEd: s.VEd ?? 0, L0 });
+    const L0 = s.L0 ?? (trave ? 0 : P.piano(p, e.piano).quota - (P.pianoSotto(p, e.piano)?.quota ?? 0));
+    const MEd = Math.max(0, ...s.MEd.map((m) => Math.abs(m.M)));
+    const r = astaAcciaio({ profilo: nome, acciaio: CARPENTERIA(), NEd: s.NEd, MEd, VEd: s.VEd, L0 });
     return {
-      riassunto: `${nome} ${CARPENTERIA()}, classe ${r.sezione.classe}`, sfruttamento: r.sfruttamento,
-      dettaglio: `Mc,Rd ${fmt(r.sezione.Mc)} kNm, Vc,Rd ${fmt(r.sezione.Vc)} kN${r.instabilita ? `, Nb,Rd ${fmt(r.instabilita.Nb)} kN (L0 = ${fmt(L0)} m)` : ""}`,
+      riassunto: `${nome} ${CARPENTERIA()}, classe ${r.sezione.classe}`, sfruttamento: r.sfruttamento, fonte: s.fonte,
+      dettaglio: `NEd ${fmt(s.NEd)} kN, MEd ${fmt(MEd)} kNm, VEd ${fmt(s.VEd)} kN → Mc,Rd ${fmt(r.sezione.Mc)} kNm, Vc,Rd ${fmt(r.sezione.Vc)} kN${r.instabilita ? `, Nb,Rd ${fmt(r.instabilita.Nb)} kN (L0 = ${fmt(L0)} m)` : ""}`,
       gruppi: [["Resistenza della sezione", r.sezione.passi], ...(r.instabilita ? [["Instabilità dell'asta compressa", r.instabilita.passi.slice(4)]] : [])],
-      avvisi: r.avvisi,
+      avvisi: [...r.avvisi, ...avvisiCalc],
     };
   }
   return null;
@@ -360,12 +382,55 @@ function passiHtml(v) {
   return v.gruppi.map(([t, ps]) => `<h3>${esc(t)}</h3><ol class="passi">${ps.map((q) => `<li><strong>${esc(q.cosa)}</strong>: ${esc(q.formula)}${q.fonte ? ` <span class="fonte">${esc(q.fonte)}</span>` : ""}</li>`).join("")}</ol>`).join("")
     + (v.avvisi.length ? `<ul class="avvisi">${v.avvisi.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : "");
 }
+
+// --- calcolo di tutti i telai con il motore Python, senza lasciare la pagina ---
+let motorePronto = null;
+function motore() {
+  motorePronto ??= new Promise((ok, ko) => {
+    const w = new Worker("motore.js", { type: "module" });
+    w.onmessage = ({ data }) => { if (data.tipo === "pronto") ok(w); else if (data.tipo === "avvio-fallito") { motorePronto = null; ko(new Error("Il motore non è partito: " + data.errore)); } };
+    w.onerror = (e) => { motorePronto = null; ko(new Error("Il motore non è partito: " + (e.message ?? "errore sconosciuto"))); };
+  });
+  return motorePronto;
+}
+const eseguiScript = (w, script) => new Promise((ok) => { w.onmessage = ({ data }) => { if (data.tipo === "esito") ok(data.esito); }; w.postMessage(script); });
+async function calcolaTelai() {
+  if (stato.calcolo) return eco("Il calcolo è già in corso.");
+  const p = stato.p, calc = P.calcoliTelai(p), firma = P.firmaCalcoli(p), pesi = P.pesiPilastri(p);
+  if (!calc.length) return eco("Nessun telaio da calcolare: disegna almeno una trave su due pilastri.", true);
+  stato.calcolo = "avvio del motore"; aggiorna();
+  eco("Avvio del motore di calcolo… la prima volta può servire qualche secondo.");
+  try {
+    const w = await motore(), esiti = [];
+    for (const [i, c] of calc.entries()) {
+      stato.calcolo = `${c.telaio}, ${c.combinazione} (${i + 1} di ${calc.length})`; aggiorna();
+      const r = await eseguiScript(w, c.script);
+      if (!r.ok) throw new Error(`${c.telaio}, ${c.combinazione}: ${r.errore}`);
+      if (!(r.dati.equilibrio < 1e-6)) throw new Error(`${c.telaio}, ${c.combinazione}: equilibrio fra carichi e reazioni non verificato, risultati scartati.`);
+      esiti.push({ ...c, dati: r.dati });
+    }
+    const c1 = P.combinazioniInviluppo(p)[0], ctrl = P.controlloPiedi(p, esiti.filter((x) => x.combinazione === c1.nome), c1.combinazione);
+    if (!ctrl.ok) throw new Error(`Controllo globale non riuscito: al piede dei pilastri arrivano ${fmt(ctrl.somma)} kN ma i carichi sono ${fmt(ctrl.totale)} kN. Risultati scartati.`);
+    const inv = P.inviluppo(esiti, { pesi }), nTelai = new Set(calc.map((c) => c.telaio)).size;
+    modifica((q) => {
+      for (const e of [...q.travi, ...q.pilastri]) { if (inv[e.id]) e.sollCalc = inv[e.id]; else delete e.sollCalc; }
+      q.calcolo = { firma, data: new Date().toISOString(), telai: nTelai, combinazioni: P.combinazioniInviluppo(q).map((c) => `${c.nome}: ${c.descrizione}`) };
+    });
+    eco(`Calcolati ${nTelai} telai × 3 combinazioni, equilibrio verificato in ognuno; al piede dei pilastri arrivano tutti i ${fmt(ctrl.totale)} kN dei carichi in ${c1.nome}. Sollecitazioni aggiornate nella vista Elementi.`);
+  } catch (e) { eco(e.message, true); }
+  finally { stato.calcolo = null; aggiorna(); }
+}
+
 function vistaElementi() {
-  const p = stato.p, ca = stato.verifica === "ca", box = crea("div", { className: "testo-vista" });
+  const p = stato.p, ca = stato.verifica === "ca", box = crea("div", { className: "testo-vista" }), valido = calcoloValido(p);
   const elementi = ca ? p.travi.filter((e) => (e.materiale ?? "ca") === "ca") : [...p.travi, ...p.pilastri].filter((e) => e.materiale === "acciaio");
   box.innerHTML = ca
-    ? `<h2>Travi in c.a.</h2><p>Scrivi per ogni trave le sollecitazioni di progetto allo SLU: il programma propone ferri tesi e staffe e li verifica (NTC 2018 §4.1.2.3, §4.1.6.1.1). Calcestruzzo ${esc(p.cls)}, acciaio ${esc(p.acciaio)}, copriferro 30 mm, staffe φ8, 2 φ12 di montaggio. Presto le sollecitazioni arriveranno dal calcolo dei telai.</p>`
-    : `<h2>Aste in acciaio</h2><p>Scrivi le sollecitazioni di progetto allo SLU (NEd positivo = compressione): classe della sezione, resistenze e instabilità (NTC 2018 §4.2). Per i pilastri L0 è l'altezza di piano se non la scrivi.</p>`;
+    ? `<h2>Travi in c.a.</h2><p>Le sollecitazioni vengono dall'inviluppo del calcolo dei telai; quelle scritte a mano hanno la precedenza, campo per campo. Il programma propone ferri tesi (in campata e all'appoggio) e staffe e li verifica (NTC 2018 §4.1.2.3, §4.1.6.1.1). Calcestruzzo ${esc(p.cls)}, acciaio ${esc(p.acciaio)}, copriferro 30 mm, staffe φ8, 2 φ12 di montaggio.</p>`
+    : `<h2>Aste in acciaio</h2><p>Le sollecitazioni vengono dall'inviluppo del calcolo dei telai; quelle scritte a mano (NEd positivo = compressione) hanno la precedenza. Classe della sezione, resistenze e instabilità (NTC 2018 §4.2). Per i pilastri L0 è l'altezza di piano se non la scrivi.</p>`;
+  const riga = crea("p", { className: "riga-calcolo" });
+  riga.append(crea("button", { type: "button", className: "primario", textContent: stato.calcolo ? "Calcolo in corso…" : "Calcola i telai", disabled: !!stato.calcolo, onclick: calcolaTelai }), " ",
+    crea("span", { className: !p.calcolo ? "" : valido ? "sfr-ok" : "sfr-ko", textContent: stato.calcolo ? `Calcolo: ${stato.calcolo}` : !p.calcolo ? "Telai non ancora calcolati." : valido ? `Calcolo del ${new Date(p.calcolo.data).toLocaleString("it-IT")}: ${p.calcolo.telai} telai × ${p.calcolo.combinazioni.length} combinazioni (${p.calcolo.combinazioni.join("; ")}).` : "Il modello è cambiato dopo l'ultimo calcolo: i risultati sono superati e non si usano. Ricalcola i telai." }));
+  box.append(riga);
   if (!ca) {
     const sc = crea("select", { onchange: () => modifica((q) => { q.carpenteria = sc.value; }) });
     for (const k of Object.keys(ACCIAI_CARPENTERIA)) sc.add(new Option(k)); sc.value = CARPENTERIA();
@@ -373,15 +438,23 @@ function vistaElementi() {
   }
   if (!elementi.length) { box.append(crea("p", { textContent: ca ? "Nessuna trave in c.a.: disegnane una con la disciplina Calcestruzzo." : "Nessun elemento in acciaio: passa alla disciplina Acciaio e disegna travi o pilastri." })); return box; }
   const campi = ca ? ["MEd", "VEd", "NEd"] : ["NEd", "MEd", "VEd", "L0"], unita = { MEd: "kNm", VEd: "kN", NEd: "kN", L0: "m" };
+  const suggerito = (e, c) => {
+    const x = valido ? e.sollCalc : null;
+    if (!x) return "";
+    if (c === "MEd") return ca ? `+${fmt(x.Mpos, 1)} / −${fmt(x.Mneg, 1)}` : fmt(Math.max(x.Mpos, x.Mneg), 1);
+    if (c === "VEd") return fmt(x.VEd, 1);
+    if (c === "NEd") return fmt(x.NEd > 1e-9 ? x.NEd : -x.Nt, 1);
+    return "";
+  };
   const corpo = crea("tbody");
   for (const e of elementi) {
     let v = null, err = "";
-    try { v = verificaElemento(p, e); } catch (x) { err = x.message; }
+    try { v = verificaElemento(p, e, valido); } catch (x) { err = x.message; }
     const tr = crea("tr", { className: stato.sel === e.id ? "scelta" : "" });
     tr.append(crea("td", {}, crea("button", { type: "button", className: "collegamento", textContent: e.id, onclick: () => seleziona(e.id) })), crea("td", { textContent: P.sezioneElemento(p, e).nome }));
     for (const c of campi) {
-      const inp = crea("input", { type: "number", step: "any", value: e.soll?.[c] ?? "", title: `${c} [${unita[c]}]`, className: "numero-corto" });
-      inp.onchange = () => modifica((q) => { const x = elemento(q, e.id); x.soll = { ...(x.soll ?? {}), [c]: inp.value === "" ? undefined : numero(inp.value) }; });
+      const inp = crea("input", { type: "text", inputMode: "decimal", value: e.soll?.[c] ?? "", placeholder: suggerito(e, c), title: `${c} [${unita[c]}]: vuoto = valore del calcolo (in grigio)`, className: "numero-corto" });
+      inp.onchange = () => modifica((q) => { const x = elemento(q, e.id); const val = inp.value.trim() === "" ? undefined : numero(inp.value); if (val !== undefined && !Number.isFinite(val)) throw new Error(`${c}: scrivi un numero.`); x.soll = { ...(x.soll ?? {}), [c]: val }; });
       tr.append(crea("td", {}, inp));
     }
     tr.append(crea("td", { textContent: err || (v ? v.riassunto : "—") }), crea("td", { className: v ? classeSfr(v.sfruttamento) : "", textContent: v ? `${fmt(100 * v.sfruttamento, 0)} %` : "" }));
@@ -389,8 +462,9 @@ function vistaElementi() {
   }
   const t = crea("table", { className: "tabella-verifiche", innerHTML: `<thead><tr><th>Elemento</th><th>Sezione</th>${campi.map((c) => `<th>${c} [${unita[c]}]</th>`).join("")}<th>Esito</th><th>Sfruttamento</th></tr></thead>` });
   t.append(corpo); box.append(t);
+  box.append(crea("p", { className: "nota", textContent: "In grigio i valori del calcolo; per le travi M+ tende le fibre inferiori (campata), M− le superiori (appoggi). Un valore scritto a mano sostituisce quello del calcolo." }));
   const sel = elementi.find((e) => e.id === stato.sel);
-  if (sel) { try { const v = verificaElemento(p, sel); if (v) box.append(crea("div", { innerHTML: `<h2>Passi di ${esc(sel.id)}</h2><p>${esc(v.dettaglio)}</p>${passiHtml(v)}` })); } catch { /* errore già in tabella */ } }
+  if (sel) { try { const v = verificaElemento(p, sel, valido); if (v) box.append(crea("div", { innerHTML: `<h2>Passi di ${esc(sel.id)}</h2><p>Sollecitazioni: ${esc(v.fonte)}. ${esc(v.dettaglio)}</p>${passiHtml(v)}` })); } catch { /* errore già in tabella */ } }
   else box.append(crea("p", { className: "nota", textContent: "Seleziona un elemento (clic sul nome) per vederne i passi di calcolo, anche nella finestra Studio." }));
   return box;
 }
@@ -410,7 +484,7 @@ function vistaStudio() {
   else if (a?.tipo === "pilastro") html += `<p>Pilastro ${esc(a.sez.nome)}, ${esc(P.MATERIALI[a.sez.materiale].toLowerCase())}, peso proprio ${fmt(a.g, 3)} kN/m. Nel telaio piano lavora a pressoflessione: lo sforzo normale arriva dalle travi dei piani sopra.</p>`;
   else if (s) html += `<p>Solaio ${fmt(s.x1 - s.x0)} × ${fmt(s.y1 - s.y0)} m, travetti in direzione ${s.orditura}, luce ${fmt(s.orditura === "x" ? s.x1 - s.x0 : s.y1 - s.y0)} m. Carichi: g = ${fmt(s.g)} kN/m², q = ${fmt(s.q)} kN/m².</p>`;
   const e = elemento(p, id);
-  if (e) { try { const v = verificaElemento(p, e); if (v) html += `<h2>Verifica di ${esc(id)}</h2><p>${esc(v.dettaglio)}; sfruttamento <span class="${classeSfr(v.sfruttamento)}">${fmt(100 * v.sfruttamento, 0)} %</span></p>${passiHtml(v)}`; } catch (x) { html += `<p>${esc(x.message)}</p>`; } }
+  if (e) { try { const v = verificaElemento(p, e); if (v) html += `<h2>Verifica di ${esc(id)}</h2><p>Sollecitazioni: ${esc(v.fonte)}. ${esc(v.dettaglio)}; sfruttamento <span class="${classeSfr(v.sfruttamento)}">${fmt(100 * v.sfruttamento, 0)} %</span></p>${passiHtml(v)}`; } catch (x) { html += `<p>${esc(x.message)}</p>`; } }
   box.innerHTML = html;
   return box;
 }

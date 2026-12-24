@@ -250,8 +250,11 @@ export function telai(p) {
   return out;
 }
 
-/** Script Python del telaio piano scelto, per il motore 2D: ascissa lungo la direzione del telaio, z in verticale. */
-export function scriptTelaio(p, { direzione, valore }) {
+/**
+ * Script Python del telaio piano scelto, per il motore 2D: ascissa lungo la direzione del telaio, z in verticale.
+ * combinazione: coefficienti dei casi G e Q (di norma quelli del progetto); nome: etichetta della combinazione nel commento.
+ */
+export function scriptTelaio(p, { direzione, valore }, { combinazione = p.combinazione, nome = "Combinazione fondamentale SLU (NTC 2018 §2.5.3)" } = {}) {
   const m = modelloCalcolo(p), nodo = (id) => m.nodi[id - 1], coord = direzione === "x" ? "y" : "x";
   const dentro = (a) => uguale(nodo(a.i)[coord], valore) && uguale(nodo(a.j)[coord], valore);
   const aste = m.aste.filter(dentro).filter((a) => !(a.tipo === "trave" && uguale(nodo(a.i)[direzione], nodo(a.j)[direzione])));
@@ -276,10 +279,102 @@ export function scriptTelaio(p, { direzione, valore }) {
   const base = new Set(aste.flatMap((a) => [a.i, a.j]).filter((id) => nodo(id).vincolo === "incastro"));
   if (!base.size) errore("Il telaio non tocca la fondazione: manca almeno un pilastro al primo piano.");
   for (const id of base) righe.push(`m.vincolo(${pt(nodo(id))}, "incastro")`);
-  const comb = Object.entries(p.combinazione).filter(([c]) => aste.some((a) => a[c.toLowerCase()]));
-  righe.push("", `# Combinazione fondamentale SLU (NTC 2018 §2.5.3): ${comb.map(([c, k]) => `${k} ${c}`).join(" + ")}`);
+  const comb = Object.entries(combinazione).filter(([c, k]) => k > 0 && aste.some((a) => a[c.toLowerCase()]));
+  righe.push("", `# ${nome}: ${comb.map(([c, k]) => `${k} ${c}`).join(" + ")}`);
   righe.push(`r = m.calcola({${comb.map(([c, k]) => `${JSON.stringify(c)}: ${k}`).join(", ")}})`);
   return righe.join("\n") + "\n";
+}
+
+/**
+ * Combinazioni SLU per l'inviluppo con i soli casi G e Q del modello: ogni caso con il coefficiente sfavorevole o favorevole
+ * della Tab. 2.6.I, colonna A1 (NTC 2018): permanenti favorevoli 1,0, variabili favorevoli 0. Un caso Q unico per tutto
+ * l'edificio: la disposizione a scacchiera dei variabili non è ancora considerata.
+ */
+export function combinazioniInviluppo(p) {
+  const { G, Q } = p.combinazione;
+  return [
+    { nome: "SLU 1", descrizione: "permanenti e variabili sfavorevoli", combinazione: { G, Q } },
+    { nome: "SLU 2", descrizione: "variabili assenti (favorevoli, γQ = 0)", combinazione: { G, Q: 0 } },
+    { nome: "SLU 3", descrizione: "permanenti favorevoli (γG = 1,0)", combinazione: { G: 1, Q } },
+  ].map((c) => ({ ...c, rif: "NTC 2018 [2.5.1], Tab. 2.6.I (colonna A1)" }));
+}
+/** Tutti i calcoli da fare: un telaio per ogni combinazione, con lo script pronto. */
+export function calcoliTelai(p) {
+  return telai(p).flatMap((tl) => combinazioniInviluppo(p).map((c) => ({
+    telaio: tl.nome, combinazione: c.nome, coeff: c.combinazione, script: scriptTelaio(p, tl, { combinazione: c.combinazione, nome: `${c.nome}, ${c.descrizione} (${c.rif})` }),
+  })));
+}
+/** Cambia quando cambia il modo di fare l'inviluppo: i risultati salvati prima diventano superati. */
+const VERSIONE_INVILUPPO = "inviluppo 2\n";
+/** Firma dei calcoli (FNV-1a sugli script): se il modello o i carichi cambiano, cambia e i risultati salvati sono superati. */
+export function firmaCalcoli(p) {
+  let h = 0x811c9dc5;
+  for (const ch of VERSIONE_INVILUPPO + calcoliTelai(p).map((c) => c.script).join("\n")) { h ^= ch.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+  return h.toString(16).padStart(8, "0");
+}
+/**
+ * Inviluppo delle sollecitazioni per elemento dai risultati del motore (esito.dati di esporta.py).
+ * esiti: [{ telaio, combinazione, coeff, dati }]. Convenzioni del motore: N positivo a trazione, M positivo con fibre inferiori tese.
+ * Un pilastro sta in due telai piani (uno in x e uno in y) e ognuno porta i carichi delle proprie travi: per ogni combinazione
+ * lo sforzo normale è la somma dei telai, togliendo il peso proprio dei pilastri contato più volte: ogni telaio carica il pilastro
+ * con il proprio peso e con quello dei pilastri sopra lo stesso filo (pesi: id → { piede, testa } [kN], da pesiPilastri, moltiplicati
+ * per il γG della combinazione). Il minimo di N è al piede in tutti i telai, il massimo in testa.
+ * Momenti e tagli restano per telaio (piano di flessione): il valore riportato è il maggiore, con il telaio da cui viene.
+ * Restituisce per id valori positivi [kN, kNm]: Mpos (inferiori tese), Mneg (superiori tese), VEd, NEd (compressione), Nt (trazione).
+ */
+export function inviluppo(esiti, { pesi = {} } = {}) {
+  const out = {}, perComb = new Map();
+  for (const { telaio, combinazione, coeff = {}, dati } of esiti) {
+    if (!dati?.calcolato) errore(`${telaio}, ${combinazione}: il motore non ha calcolato il telaio.`);
+    for (const a of dati.aste) {
+      const e = a.estremi, o = out[a.nome] ??= { Mpos: 0, Mneg: 0, VEd: 0, NEd: 0, Nt: 0, da: {}, telai: [], piani: {} };
+      const valori = { Mpos: e.M[1][1], Mneg: -e.M[0][1], VEd: Math.max(-e.V[0][1], e.V[1][1]) };
+      for (const [k, v] of Object.entries(valori)) if (v > o[k] + 1e-12) { o[k] = v; o.da[k] = `${telaio} · ${combinazione}`; }
+      if (!o.telai.includes(telaio)) o.telai.push(telaio);
+      const pt = o.piani[telaio] ??= { M: 0, V: 0 };
+      pt.M = Math.max(pt.M, Math.abs(e.M[0][1]), Math.abs(e.M[1][1])); pt.V = Math.max(pt.V, valori.VEd);
+      const c = perComb.get(`${a.nome}|${combinazione}`) ?? { id: a.nome, combinazione, G: coeff.G ?? 1, Nmin: 0, Nmax: 0, n: 0, telai: [] };
+      c.Nmin += e.N[0][1]; c.Nmax += e.N[1][1]; c.n++; c.telai.push(telaio);
+      perComb.set(`${a.nome}|${combinazione}`, c);
+    }
+  }
+  for (const c of perComb.values()) {
+    const o = out[c.id], w = pesi[c.id] ?? { piede: 0, testa: 0 }, k = (c.n - 1) * c.G;   // pesi contati c.n volte invece di una
+    const NEd = -(c.Nmin + k * w.piede), Nt = c.Nmax + k * w.testa;
+    const da = `${c.telai.join(" + ")} · ${c.combinazione}`;
+    if (NEd > o.NEd + 1e-12) { o.NEd = NEd; o.da.NEd = da; }
+    if (Nt > o.Nt + 1e-12) { o.Nt = Nt; o.da.Nt = da; }
+  }
+  return out;
+}
+/**
+ * Pesi propri [kN] che ogni telaio applica a un pilastro: al piede il suo peso più quello dei pilastri sopra lo stesso filo,
+ * in testa solo quello dei pilastri sopra.
+ */
+export function pesiPilastri(p) {
+  const m = modelloCalcolo(p), col = m.aste.filter((x) => x.tipo === "pilastro"), out = {};
+  const info = col.map((a) => { const A = m.nodi[a.i - 1], B = m.nodi[a.j - 1]; return { id: a.elemento, x: A.x, y: A.y, top: Math.max(A.z, B.z), peso: a.g * Math.abs(B.z - A.z) }; });
+  for (const c of info) {
+    const sopra = info.filter((d) => d !== c && uguale(d.x, c.x) && uguale(d.y, c.y) && d.top > c.top + TOLL).reduce((s, d) => s + d.peso, 0);
+    out[c.id] = { piede: c.peso + sopra, testa: sopra };
+  }
+  return out;
+}
+
+/** Carico verticale totale [kN] del modello con i coefficienti dati: (γG g + γQ q) per la lunghezza di ogni asta. */
+export function caricoTotale(p, coeff = p.combinazione) {
+  const m = modelloCalcolo(p);
+  return m.aste.reduce((s, a) => { const A = m.nodi[a.i - 1], B = m.nodi[a.j - 1]; return s + ((coeff.G ?? 0) * a.g + (coeff.Q ?? 0) * (a.q ?? 0)) * Math.hypot(B.x - A.x, B.y - A.y, B.z - A.z); }, 0);
+}
+/**
+ * Controllo di equilibrio globale di una combinazione: la somma degli sforzi normali al piede dei pilastri che toccano la fondazione
+ * deve uguagliare il carico verticale totale. Vale perché i telai piani si scambiano solo forze verticali nei pilastri.
+ */
+export function controlloPiedi(p, esitiComb, coeff) {
+  const m = modelloCalcolo(p), inv = inviluppo(esitiComb, { pesi: pesiPilastri(p) });
+  const base = m.aste.filter((a) => a.tipo === "pilastro" && m.nodi[a.i - 1].vincolo === "incastro").map((a) => a.elemento);
+  const somma = base.reduce((s, id) => s + (inv[id]?.NEd ?? 0), 0), totale = caricoTotale(p, coeff);
+  return { somma, totale, scarto: Math.abs(somma - totale), ok: Math.abs(somma - totale) <= 1e-6 * Math.max(1, totale) };
 }
 
 /** Riepilogo per l'albero del progetto. */
