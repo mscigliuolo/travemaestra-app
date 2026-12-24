@@ -1,6 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="TraveMaestra">
   <rect width="64" height="64" rx="14" fill="#1f2a30"/>
-  <path d="M10 22h44" stroke="#f2b544" stroke-width="6" stroke-linecap="round"/>
-  <path d="M14 26l-4 7h8z M50 26l-4 7h8z" fill="#e8eef0"/>
-  <path d="M14 36q18 26 36 0" fill="#f2b54433" stroke="#ff7a59" stroke-width="3" stroke-linecap="round"/>
+  <path d="M12 9h40 M16 9v8 M24 9v8 M32 9v8 M40 9v8 M48 9v8" stroke="#e8eef0" stroke-width="1.6"/>
+  <path d="M13.5 15l2.5 3.5 2.5-3.5z M21.5 15l2.5 3.5 2.5-3.5z M29.5 15l2.5 3.5 2.5-3.5z M37.5 15l2.5 3.5 2.5-3.5z M45.5 15l2.5 3.5 2.5-3.5z" fill="#e8eef0"/>
+  <path d="M6 23h52" stroke="#f2b544" stroke-width="5"/>
+  <path d="M9 26l-4 7h8z M55 26l-4 7h8z" fill="#94a3a9"/>
+  <path d="M13 26q19 34 38 0z" fill="#ff7a5940"/>
+  <path d="M20 26v8.8 M26 26v12.9 M32 26v14.3 M38 26v12.9 M44 26v8.8" stroke="#ff7a59" stroke-width="1.2"/>
+  <path d="M13 26q19 34 38 0" fill="none" stroke="#ff7a59" stroke-width="2.5"/>
 </svg>

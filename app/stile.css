@@ -79,3 +79,4 @@ footer.comando { display: grid; grid-template-columns: auto 1fr; gap: 0 16px; pa
 .grafico .linea { fill: none; stroke-width: 2.5; } .grafico .area { opacity: .15; } .grafico .estremo { fill: var(--testo); } .grafico .valore { font-weight: 600; }
 .grafico .cursore { stroke: var(--tenue); } .grafico .barra-max { opacity: .85; } .grafico .barra-min { opacity: .45; }
 #grafici-scelte { display: flex; flex-wrap: wrap; gap: 8px; align-items: end; } #grafici-scelte label { display: grid; font-size: 13px; color: var(--tenue); }
+#installa { margin-left: 8px; }

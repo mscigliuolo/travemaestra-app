@@ -2,7 +2,7 @@
 const radice = new URL("../", import.meta.url);
 const tipi: Record<string, string> = {
   html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", css: "text/css; charset=utf-8",
-  py: "text/plain; charset=utf-8", json: "application/json", svg: "image/svg+xml",
+  py: "text/plain; charset=utf-8", json: "application/json", svg: "image/svg+xml", png: "image/png", webmanifest: "application/manifest+json",
 };
 Deno.serve({ hostname: "127.0.0.1", port: 8123 }, async (r) => {
   let p = decodeURIComponent(new URL(r.url).pathname);

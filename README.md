@@ -2,13 +2,15 @@
 
 Programma didattico di calcolo strutturale: non mostra solo il risultato, ma come ci si arriva.
 
-**Provalo online:** apri la pagina del sito di questo repository (GitHub Pages). Funziona nel browser, senza installare niente: il motore di calcolo è in Python e gira dentro la pagina.
+**Provalo online:** <https://mscigliuolo.github.io/travemaestra-app/>. Funziona nel browser: il motore di calcolo è in Python e gira dentro la pagina.
+
+**Installalo:** con Chrome o Edge apri il sito e premi «Installa» (in alto, o nella barra degli indirizzi). TraveMaestra si apre in una finestra sua, con la sua icona, e dopo il primo avvio funziona anche senza rete.
 
 > **Stato:** versione di prova, pubblicata per raccogliere commenti. Le verifiche secondo norma sono ancora in costruzione.
 
 ## Che cosa c'è
 
-- **Lavoro:** si disegna l'edificio per piani (fili fissi, pilastri, travi, solai), con una procedura guidata; il modello di calcolo nasce dal disegno e ogni telaio si calcola con un clic.
+- **Lavoro:** interfaccia a nastro con layer, pianta e 3D affiancati, proprietà e riga di comando. Discipline Calcestruzzo, Acciaio, Legno e Misto; norme di più paesi con confronto e aggiornamento. Il modello di calcolo nasce dal disegno e ogni telaio si calcola con un clic.
 - **Calcolo:** travi e telai piani disegnati con il mouse o scritti in Python, diagrammi di N, V e M, grafici, calcolo passo passo con le matrici.
 - **Spazio 3D:** modellazione come in un CAD, con layer e informazioni dentro ogni elemento.
 - **Libreria:** cerchio di Mohr animato, tre e quattro momenti, metodo grafico, schemi notevoli, geometria delle masse, materiali per il cemento armato, trave in legno.
