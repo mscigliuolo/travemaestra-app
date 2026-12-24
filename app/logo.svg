@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="TraveMaestra">
+  <rect width="64" height="64" rx="14" fill="#1f2a30"/>
+  <path d="M10 22h44" stroke="#f2b544" stroke-width="6" stroke-linecap="round"/>
+  <path d="M14 26l-4 7h8z M50 26l-4 7h8z" fill="#e8eef0"/>
+  <path d="M14 36q18 26 36 0" fill="#f2b54433" stroke="#ff7a59" stroke-width="3" stroke-linecap="round"/>
+</svg>

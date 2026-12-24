@@ -1,17 +1,28 @@
-// Pagina «Lavoro»: input per piani con finestre collegate Disegno, Modello, Verifiche e Studio.
+// Pagina «Lavoro»: nastro di comandi a gruppi, layer, finestre affiancate (pianta, 3D, modello, verifiche, studio, norme),
+// proprietà, riga di comando e note. Disciplina come in un programma BIM: calcestruzzo, acciaio, legno o misto.
 import * as P from "./progetto.js";
 import { CLASSI_CLS } from "./materiali.js";
+import { CLASSI_LEGNO } from "./legno.js";
+import { NORME, norma, confrontaCombinazioni } from "./normative.js";
+import { icona } from "./icone.js";
+import { creaVista3D, COLORI } from "./lavoro3d.js";
 
 const $ = (id) => document.getElementById(id);
 const NS = "http://www.w3.org/2000/svg";
-const MEMORIA = "travemaestra-lavoro";
+const MEMORIA = "travemaestra-lavoro", MEMORIA_NORME = "travemaestra-norme";
 const fmt = (v, d = 2) => Number(v).toLocaleString("it-IT", { maximumFractionDigits: d });
 const numero = (t) => Number(String(t).trim().replace(",", "."));
 const lista = (t) => String(t).split(/[;\s]+/).filter(Boolean).map(numero);
-const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const esc = (t) => String(t ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const crea = (tag, props = {}, ...figli) => { const e = Object.assign(document.createElement(tag), props); e.append(...figli); return e; };
 
 // --- stato ---
-const stato = { p: null, piano: null, sel: null, finestra: "disegno", scheda: "Input", strumento: "seleziona", attesa: [], passato: [], futuro: [] };
+const stato = {
+  p: null, piano: null, sel: null, scheda: "Struttura", strumento: "seleziona", attesa: [], passato: [], futuro: [],
+  disciplina: "ca", lato: "layer", attiva: 0, finestre: ["pianta", "3d"],
+  layer: { pilastri: true, travi: true, solai: true, fili: true, aree: false },
+};
+const viste3d = new Map();   // indice finestra → vista 3D
 function carica() { try { const t = localStorage.getItem(MEMORIA); return t ? JSON.parse(t) : null; } catch { return null; } }
 function salvaMemoria() { try { localStorage.setItem(MEMORIA, JSON.stringify(stato.p)); } catch { /* memoria non disponibile */ } }
 /** Esegue una modifica con annulla; se fallisce il progetto torna com'era. */
@@ -20,140 +31,246 @@ function modifica(f) {
   try { const r = f(stato.p); stato.passato.push(prima); stato.futuro = []; if (stato.passato.length > 100) stato.passato.shift(); salvaMemoria(); aggiorna(); return r; }
   catch (e) { stato.p = JSON.parse(prima); eco(e.message, true); aggiorna(); return undefined; }
 }
-function annulla() { if (!stato.passato.length) return eco("Niente da annullare."); stato.futuro.push(JSON.stringify(stato.p)); stato.p = JSON.parse(stato.passato.pop()); salvaMemoria(); aggiorna(); }
-function ripeti() { if (!stato.futuro.length) return eco("Niente da ripetere."); stato.passato.push(JSON.stringify(stato.p)); stato.p = JSON.parse(stato.futuro.pop()); salvaMemoria(); aggiorna(); }
-function eco(t, errore = false) { $("eco").textContent = t; $("eco").classList.toggle("errore", errore); }
+function annulla() { if (!stato.passato.length) return eco("Niente da annullare."); stato.futuro.push(JSON.stringify(stato.p)); stato.p = JSON.parse(stato.passato.pop()); salvaMemoria(); aggiorna(); eco("Annullato."); }
+function ripeti() { if (!stato.futuro.length) return eco("Niente da ripetere."); stato.passato.push(JSON.stringify(stato.p)); stato.p = JSON.parse(stato.futuro.pop()); salvaMemoria(); aggiorna(); eco("Ripetuto."); }
+function eco(t, errore = false) {
+  const c = $("cronologia");
+  c.append(crea("span", { className: errore ? "errore" : "", textContent: t + "\n" }));
+  while (c.childNodes.length > 200) c.firstChild.remove();
+  c.scrollTop = c.scrollHeight;
+}
 const pianoAttivo = () => stato.p.piani.find((x) => x.id === stato.piano) ?? stato.p.piani.at(-1);
 function seleziona(id) { stato.sel = id; aggiorna(); }
+const elemento = (p, id) => p.pilastri.find((x) => x.id === id) ?? p.travi.find((x) => x.id === id) ?? p.solai.find((x) => x.id === id);
 
-// --- comandi: ogni comando ha un aiuto, un'azione e un nome da scrivere ---
+// --- materiale degli elementi nuovi secondo la disciplina ---
+const DEF = {
+  ca: { pilastro: { b: 30, h: 30 }, trave: { b: 30, h: 50 } },
+  acciaio: { pilastro: { materiale: "acciaio", profilo: "HE 200 B" }, trave: { materiale: "acciaio", profilo: "IPE 270" } },
+  legno: { pilastro: { materiale: "legno", b: 20, h: 20 }, trave: { materiale: "legno", b: 16, h: 32 } },
+};
+const nuovo = (tipo) => DEF[stato.disciplina === "misto" ? "ca" : stato.disciplina][tipo];
+const NOMI_DISC = { ca: "Calcestruzzo", acciaio: "Acciaio", legno: "Legno", misto: "Misto" };
+function disciplina(d) {
+  stato.disciplina = d;
+  eco(d === "misto" ? "Disciplina Misto: tutti i materiali sono attivi; il materiale si cambia per elemento nelle Proprietà." : `Disciplina ${NOMI_DISC[d]}: i nuovi pilastri e travi sono in ${P.MATERIALI[d].toLowerCase()}; gli altri materiali restano visibili ma attenuati.`);
+  aggiorna();
+}
+
+// --- strumenti del mouse ---
 const STRUMENTI = {
   seleziona: "Fai clic su un elemento per vederne e cambiarne le proprietà.",
   filo: "Fai clic sulla pianta: nasce un filo fisso (passo 0,5 m). I fili sono le verticali dove stanno i pilastri.",
   pilastro: "Fai clic su un filo: il pilastro va dal piano sotto al piano attivo.",
   trave: "Fai clic su due fili: la trave li unisce alla quota del piano attivo.",
-  solaio: "Fai clic su due fili, angoli opposti del campo: il solaio scarica sulle travi dei due lati dove appoggiano i travetti.",
+  solaio: "Fai clic su due fili, angoli opposti del campo: il solaio scarica sulle travi dove appoggiano i travetti.",
   cancella: "Fai clic su un elemento per eliminarlo.",
 };
-const SCHEDE = {
-  Lavoro: [
-    ["Nuovo", "Procedura guidata: norma, materiali, sito, piani.", () => apriGuidata()],
-    ["Esempio", "Carica un edificio di due piani già disegnato.", () => scrivi("esempio")],
-    ["Apri file", "Apri un lavoro salvato (.json).", () => apriFile()],
-    ["Salva file", "Scarica il lavoro in un file .json.", () => salvaFile()],
-    ["Dati generali", "Rivedi norma, materiali e sito.", () => apriGuidata(true)],
-  ],
-  Input: [
-    ["Piano", "Aggiunge un piano: scrivi «piano Nome quota», per esempio «piano Secondo 9,4».", () => prepara("piano ")],
-    ["Griglia di fili", "Fili fissi a ogni incrocio: «griglia 0;5;10 0;4,5».", () => prepara("griglia ")],
-    ...["filo", "pilastro", "trave", "solaio"].map((s) => [s[0].toUpperCase() + s.slice(1), STRUMENTI[s], () => strumento(s)]),
-  ],
-  Modifica: [
-    ["Seleziona", STRUMENTI.seleziona, () => strumento("seleziona")],
-    ["Cancella", STRUMENTI.cancella, () => strumento("cancella")],
-    ["Copia a piani", "Copia pilastri, travi e solai del piano attivo su un altro: «copia P1 P2».", () => prepara(`copia ${pianoAttivo().id} `)],
-    ["Annulla", "Torna indietro di una modifica (Ctrl+Z).", annulla],
-    ["Ripeti", "Rifà la modifica annullata (Ctrl+Y).", ripeti],
-  ],
-  Carichi: [
-    ["Aree di carico", "Mostra in pianta come i solai caricano le travi.", () => { stato.aree = !stato.aree; aggiorna(); }],
-    ["Carichi delle travi", "Apre lo Studio con il conto dei carichi della trave selezionata.", () => finestra("studio")],
-  ],
-  Modello: [["Genera e mostra", "Il modello di calcolo nasce dal disegno: nodi, aste e incastri alla base.", () => finestra("modello")]],
-  Analisi: [["Telai", "Elenca i telai piani e li manda al calcolo.", () => finestra("verifiche")]],
-  Grafici: [["Grafici", "I grafici di N, V, M e spostamenti si aprono nella pagina di calcolo, dopo il calcolo del telaio.", () => finestra("verifiche")]],
-  Verifiche: [["Stato", "Verifiche degli elementi: in arrivo con il modulo del cemento armato (attività A.1-A.3).", () => finestra("verifiche")]],
-  Esecutivi: [["Ferri", "Armature, distinta e tavola: in arrivo (attività A.4-A.8).", () => eco("Gli esecutivi arrivano dopo le verifiche in c.a.: vedi il piano.")]],
-  Relazione: [["Relazione", "Relazione di calcolo in PDF: in arrivo (attività 1.12).", () => eco("La relazione in PDF è nel piano, attività 1.12.")]],
-  Studio: [["Passi", "Spiega l'elemento selezionato: da dove vengono i suoi numeri.", () => finestra("studio")]],
-};
-function strumento(s) { stato.strumento = s; stato.attesa = []; $("aiuto-comando").textContent = STRUMENTI[s]; finestra("disegno"); }
+function strumento(s) { stato.strumento = s; stato.attesa = []; aiuto(STRUMENTI[s]); if (!stato.finestre.includes("pianta")) vista(stato.attiva, "pianta"); disegnaNastro(); }
 function prepara(t) { $("comando").value = t; $("comando").focus(); }
+function aiuto(t) { $("aiuto-comando").textContent = t; }
+
+// --- nastro: schede, gruppi, comandi [nome, icona, aiuto, azione, {strumento, prossimo, disc}] ---
+const C = (nome, ic, testo, f, x = {}) => ({ nome, ic, testo, f, ...x });
+const PRESTO = (cosa) => () => eco(`${cosa}: è nel piano di lavoro, non ancora pronto.`);
+const SCHEDE = {
+  File: [["Lavoro", [
+    C("Nuovo", "nuovo", "Nuovo lavoro: norma, materiali, sito e piani.", () => preferenze(true)),
+    C("Esempio", "esempio", "Carica un edificio di esempio nella disciplina attiva.", () => scrivi("esempio")),
+    C("Apri", "apri", "Apri un lavoro salvato (.json).", () => apriFile()),
+    C("Salva", "salva", "Scarica il lavoro in un file .json.", () => salvaFile()),
+    C("Esporta IFC", "esporta", "Esportazione IFC georeferenziata: attività IFC.1-IFC.7.", PRESTO("Esportazione IFC"), { prossimo: true }),
+  ]]],
+  Struttura: [
+    ["Documento", [
+      C("Preferenze", "preferenze", "Norma, vita nominale, classe d'uso, materiali, combinazioni.", () => preferenze(false)),
+      C("Sito", "piano", "Località e coordinate per la georeferenziazione.", () => preferenze(false, "Sito")),
+      C("Norme", "casi", "Norme del mondo: confronto e aggiornamento.", () => vista(stato.attiva, "norme")),
+    ]],
+    ["Disciplina", ["ca", "acciaio", "legno", "misto"].map((d) => C(NOMI_DISC[d], { ca: "pilastro", acciaio: "sezioni", legno: "legno", misto: "materiali" }[d], `Lavora in ${NOMI_DISC[d].toLowerCase()}${d === "misto" ? ": materiali diversi che interagiscono" : ""}.`, () => disciplina(d), { disc: d }))],
+    ["Disegna", [
+      C("Filo", "filo", STRUMENTI.filo, () => strumento("filo"), { strumento: "filo" }),
+      C("Griglia", "griglia", "Fili fissi a ogni incrocio: «griglia 0;5;10 0;4,5».", () => prepara("griglia ")),
+      C("Piano", "piano", "Nuovo piano: «piano Nome quota».", () => prepara("piano ")),
+      C("Pilastro", "pilastro", STRUMENTI.pilastro, () => strumento("pilastro"), { strumento: "pilastro" }),
+      C("Trave", "trave", STRUMENTI.trave, () => strumento("trave"), { strumento: "trave" }),
+      C("Solaio", "solaio", STRUMENTI.solaio, () => strumento("solaio"), { strumento: "solaio" }),
+    ]],
+    ["Strumenti", [
+      C("Crea modello", "crea-modello", "Il modello di calcolo nasce dal disegno: nodi, aste, incastri alla base.", () => vista(stato.attiva, "modello")),
+      C("Calcola", "calcola", "Elenca i telai piani e li manda al motore di calcolo.", () => vista(stato.attiva, "verifiche")),
+      C("Interroga", "interroga", "Spiega l'elemento selezionato: da dove vengono i suoi numeri.", () => vista(stato.attiva, "studio")),
+    ]],
+    ["Modifica", [
+      C("Seleziona", "seleziona", STRUMENTI.seleziona, () => strumento("seleziona"), { strumento: "seleziona" }),
+      C("Cancella", "cancella", STRUMENTI.cancella, () => strumento("cancella"), { strumento: "cancella" }),
+      C("Copia a piani", "copia-piani", "Copia il piano attivo su un altro: «copia P1 P2».", () => prepara(`copia ${pianoAttivo().id} `)),
+      C("Annulla", "annulla", "Torna indietro di una modifica (Ctrl+Z).", annulla),
+      C("Ripeti", "ripeti", "Rifà la modifica annullata (Ctrl+Y).", ripeti),
+    ]],
+  ],
+  Modello: [["Carichi", [
+    C("Aree di carico", "aree", "Mostra in pianta come i solai caricano le travi.", () => { stato.layer.aree = !stato.layer.aree; aggiorna(); }),
+    C("Modello", "crea-modello", "Nodi e aste del modello di calcolo.", () => vista(stato.attiva, "modello")),
+    C("Telai", "telai", "Telai piani da calcolare.", () => vista(stato.attiva, "verifiche")),
+  ]]],
+  Verifiche: [["Elementi", [
+    C("Telai", "telai", "Calcolo dei telai piani con diagrammi e grafici.", () => vista(stato.attiva, "verifiche")),
+    C("Travi c.a.", "verifica", "Verifiche a flessione e taglio: attività A.1-A.3.", PRESTO("Verifiche delle travi in c.a."), { prossimo: true }),
+    C("Aste acciaio", "sezioni", "Verifiche dei profili: attività PR.*.", PRESTO("Verifiche in acciaio"), { prossimo: true }),
+    C("Travi legno", "legno", "La verifica di una trave in legno è nella Libreria.", () => { location.href = "libreria.html#legno"; }),
+  ]]],
+  Archivio: [["Archivi", [
+    C("Materiali", "materiali", "Classi di calcestruzzo e acciai da armatura.", () => { location.href = "libreria.html#materiali"; }),
+    C("Legno", "legno", "Classi di legno e trave in legno.", () => { location.href = "libreria.html#legno"; }),
+    C("Norme", "casi", "Archivio delle norme del mondo.", () => vista(stato.attiva, "norme")),
+    C("Aggiorna norme", "ripeti", "Controlla se ci sono norme nuove o aggiornate.", () => aggiornaNorme(true)),
+  ]]],
+  Elaborati: [["Elaborati", [
+    C("Ferri", "ferri", "Armature, distinta e tavola: attività A.4-A.8.", PRESTO("Esecutivi delle armature"), { prossimo: true }),
+    C("Relazione", "relazione", "Relazione di calcolo in PDF: attività 1.12.", PRESTO("Relazione in PDF"), { prossimo: true }),
+    C("Grafici", "grafici", "I grafici si aprono nella pagina di calcolo, dopo il calcolo di un telaio.", () => vista(stato.attiva, "verifiche")),
+  ]]],
+  Finestre: [["Viste", [
+    C("Pianta", "pianta", "Pianta del piano attivo nella finestra attiva.", () => vista(stato.attiva, "pianta")),
+    C("3D", "vista3d", "Struttura in 3D: trascina per ruotare, rotella per lo zoom.", () => vista(stato.attiva, "3d")),
+    C("Affianca", "affianca", "Una o due finestre affiancate.", () => { stato.finestre = stato.finestre.length > 1 ? [stato.finestre[stato.attiva]] : [stato.finestre[0], stato.finestre[0] === "3d" ? "pianta" : "3d"]; stato.attiva = 0; chiudi3d(); aggiorna(); }),
+    C("Studio", "studio", "Passi di calcolo dell'elemento selezionato.", () => vista(stato.attiva, "studio")),
+  ]]],
+  Aiuto: [["Aiuto", [
+    C("Comandi", "aiuto", "Elenco dei comandi da scrivere.", () => scrivi("aiuto")),
+    C("Libreria", "libreria", "Teoria, formule ed esercizi.", () => { location.href = "libreria.html"; }),
+    C("Aggiorna norme", "ripeti", "Controlla se ci sono norme nuove o aggiornate.", () => aggiornaNorme(true)),
+  ]]],
+};
 
 function disegnaNastro() {
-  $("schede").replaceChildren(...Object.keys(SCHEDE).map((k) => {
-    const b = document.createElement("button"); b.role = "tab"; b.textContent = k; b.setAttribute("aria-selected", k === stato.scheda);
-    b.onclick = () => { stato.scheda = k; disegnaNastro(); };
-    return b;
+  $("schede").replaceChildren(...Object.keys(SCHEDE).map((k) => crea("button", { role: "tab", textContent: k, onclick: () => { stato.scheda = k; disegnaNastro(); } })));
+  for (const b of $("schede").children) b.setAttribute("aria-selected", b.textContent === stato.scheda);
+  $("gruppi").replaceChildren(...SCHEDE[stato.scheda].map(([nome, comandi]) => {
+    const g = crea("div", { className: "gruppo" });
+    const riga = crea("div", { className: "gruppo-comandi" });
+    for (const c of comandi) {
+      const b = crea("button", { type: "button", className: "comando-grande" + (c.prossimo ? " prossimo" : ""), title: c.testo }, icona(c.ic, 26), crea("span", { textContent: c.nome }));
+      if (c.strumento) b.setAttribute("aria-pressed", stato.strumento === c.strumento);
+      if (c.disc) b.setAttribute("aria-pressed", stato.disciplina === c.disc);
+      b.onclick = () => { aiuto(c.testo); c.f(); disegnaNastro(); };
+      b.onmouseenter = () => aiuto(c.testo);
+      riga.append(b);
+    }
+    g.append(riga, crea("div", { className: "gruppo-nome", textContent: nome }));
+    return g;
   }));
-  $("comandi").replaceChildren(...SCHEDE[stato.scheda].map(([nome, aiuto, f]) => {
-    const b = document.createElement("button"); b.type = "button"; b.textContent = nome; b.title = aiuto;
-    const s = nome.toLowerCase(); if (STRUMENTI[s]) b.setAttribute("aria-pressed", stato.strumento === s);
-    b.onclick = () => { $("aiuto-comando").textContent = aiuto; f(); disegnaNastro(); };
-    b.onmouseenter = () => { $("aiuto-comando").textContent = aiuto; };
-    return b;
-  }));
+}
+function disegnaRapidi() {
+  $("rapidi").replaceChildren(...[["nuovo", "Nuovo", () => preferenze(true)], ["apri", "Apri", () => apriFile()], ["salva", "Salva", () => salvaFile()], ["annulla", "Annulla", annulla], ["ripeti", "Ripeti", ripeti]]
+    .map(([ic, t, f]) => crea("button", { type: "button", title: t, ariaLabel: t, onclick: f }, icona(ic, 18))));
 }
 
 // --- riga di comando ---
 const COMANDI = {
-  aiuto: () => Object.entries({ "piano Nome quota": "nuovo piano", "filo x,y": "filo fisso", "griglia xs ys": "fili a ogni incrocio", "pilastro F1 [30x30]": "pilastro sul piano attivo", "trave F1 F2 [30x50]": "trave", "solaio F1 F5 [x|y] [g q]": "solaio", "attivo P1": "cambia piano attivo", "copia P1 P2": "copia a piani", "cancella ID": "elimina", "telaio x 0": "manda al calcolo il telaio y = 0", "esempio · nuovo · annulla · ripeti": "" }).map(([c, d]) => `${c}${d ? "  → " + d : ""}`).join("\n"),
+  aiuto: () => Object.entries({ "piano Nome quota": "nuovo piano", "filo x,y": "filo fisso", "griglia xs ys": "fili a ogni incrocio", "pilastro F1 [30x30|HE 200 B]": "pilastro sul piano attivo", "trave F1 F2 [30x50|IPE 270]": "trave", "solaio F1 F5 [x|y] [g q]": "solaio", "attivo P1": "cambia piano attivo", "copia P1 P2": "copia a piani", "cancella ID": "elimina", "disciplina ca|acciaio|legno|misto": "materiale dei nuovi elementi", "norma NOME": "cambia norma", "telaio x 0": "calcola il telaio y = 0", "esempio · nuovo · annulla · ripeti": "" }).map(([c, d]) => `${c}${d ? "  → " + d : ""}`).join("\n"),
   piano: (a) => { const quota = numero(a.at(-1)); const pi = modifica((p) => P.aggiungiPiano(p, a.slice(0, -1).join(" "), quota)); if (pi) stato.piano = pi.id; return pi && `Piano ${pi.nome} a ${fmt(quota)} m.`; },
   filo: (a) => { const [x, y] = a.join(" ").split(/[,;\s]+/).map(numero); const f = modifica((p) => P.aggiungiFilo(p, x, y)); return f && `Filo ${f.id} in (${fmt(f.x)}; ${fmt(f.y)}).`; },
   griglia: (a) => { const n = modifica((p) => P.grigliaFili(p, lista(a[0]), lista(a[1] ?? "0")).length); return n && `${n} fili.`; },
-  pilastro: (a) => { const e = modifica((p) => P.pilastro(p, a[0].toUpperCase(), pianoAttivo().id, sezione(a[1], 30, 30))); return e && `Pilastro ${e.id}.`; },
-  trave: (a) => { const e = modifica((p) => P.trave(p, a[0].toUpperCase(), a[1].toUpperCase(), pianoAttivo().id, sezione(a[2], 30, 50))); return e && `Trave ${e.id}.`; },
+  pilastro: (a) => { const e = modifica((p) => P.pilastro(p, a[0].toUpperCase(), pianoAttivo().id, sezione(a.slice(1).join(" "), nuovo("pilastro")))); return e && `Pilastro ${e.id}.`; },
+  trave: (a) => { const e = modifica((p) => P.trave(p, a[0].toUpperCase(), a[1].toUpperCase(), pianoAttivo().id, sezione(a.slice(2).join(" "), nuovo("trave")))); return e && `Trave ${e.id}.`; },
   solaio: (a) => { const e = modifica((p) => P.solaio(p, a[0].toUpperCase(), a[1].toUpperCase(), pianoAttivo().id, { orditura: a[2] ?? "x", g: a[3] ? numero(a[3]) : 5, q: a[4] ? numero(a[4]) : 2 })); return e && `Solaio ${e.id}.`; },
-  attivo: (a) => { const pi = stato.p.piani.find((x) => x.id === a[0].toUpperCase()); if (!pi) throw new Error("Piano inesistente."); stato.piano = pi.id; aggiorna(); return `Piano attivo: ${pi.nome}.`; },
+  attivo: (a) => { const pi = stato.p.piani.find((x) => x.id === a[0]?.toUpperCase()); if (!pi) throw new Error("Piano inesistente."); stato.piano = pi.id; aggiorna(); return `Piano attivo: ${pi.nome}.`; },
   copia: (a) => { const n = modifica((p) => P.copiaPiano(p, a[0].toUpperCase(), a[1].toUpperCase())); return n != null && `${n} elementi copiati.`; },
   cancella: (a) => { const e = modifica((p) => P.elimina(p, a[0].toUpperCase())); if (e) stato.sel = null; return e && `${e.id} eliminato.`; },
+  disciplina: (a) => { const d = { ca: "ca", calcestruzzo: "ca", acciaio: "acciaio", legno: "legno", misto: "misto" }[a[0]?.toLowerCase()]; if (!d) throw new Error("Disciplina: ca, acciaio, legno o misto."); disciplina(d); disegnaNastro(); return ""; },
+  norma: (a) => { const t = a.join(" ").toLowerCase(), n = NORME.find((x) => x.id.toLowerCase().includes(t) || x.paese.toLowerCase().includes(t)); if (!t || !n) throw new Error(`Norme: ${NORME.map((x) => x.paese).join(", ")}.`); cambiaNorma(n.id); return ""; },
   telaio: (a) => mandaAlCalcolo(a[0], numero(a[1])),
-  esempio: () => { modifica((p) => { Object.assign(p, P.edificioTipo(P.nuovoProgetto({ titolo: "Edificio di esempio" }))); }); stato.piano = stato.p.piani[1].id; aggiorna(); return "Edificio di due piani: 6 fili, 12 pilastri, 14 travi, 4 solai."; },
-  nuovo: () => { apriGuidata(); return "Procedura guidata aperta."; },
-  annulla: () => { annulla(); return "Annullato."; },
-  ripeti: () => { ripeti(); return "Ripetuto."; },
+  esempio: () => { const d = stato.disciplina; modifica((p) => { for (const k of Object.keys(p)) delete p[k]; Object.assign(p, P.edificioTipo(P.nuovoProgetto({ titolo: `Edificio di esempio (${NOMI_DISC[d].toLowerCase()})` }), { materiale: d })); }); stato.piano = stato.p.piani.at(-1).id; stato.sel = null; aggiorna(); return `Edificio di due piani in ${NOMI_DISC[d].toLowerCase()}: 6 fili, 12 pilastri, 14 travi, 4 solai.`; },
+  nuovo: () => { preferenze(true); return "Nuovo lavoro."; },
+  annulla: () => { annulla(); return ""; },
+  ripeti: () => { ripeti(); return ""; },
 };
-const sezione = (t, b, h) => { if (!t) return { b, h }; const [x, y] = t.toLowerCase().split(/[x×*]/).map(numero); if (!(x > 0 && y > 0)) throw new Error("Sezione come 30x50, in cm."); return { b: x, h: y }; };
+/** Sezione scritta: «30x50» in cm, oppure il nome di un profilo («IPE 330»); altrimenti quella della disciplina. */
+function sezione(t, base) {
+  t = t.trim();
+  if (!t) return { ...base };
+  const profilo = Object.keys(P.PROFILI_ACCIAIO).find((k) => k.replace(/\s/g, "").toLowerCase() === t.replace(/\s/g, "").toLowerCase());
+  if (profilo) return { materiale: "acciaio", profilo };
+  const [x, y] = t.toLowerCase().split(/[x×*]/).map(numero);
+  if (!(x > 0 && y > 0)) throw new Error(`Sezione come 30x50 in cm, o un profilo: ${Object.keys(P.PROFILI_ACCIAIO).join(", ")}.`);
+  return { ...base, profilo: undefined, materiale: base.materiale === "acciaio" ? "ca" : base.materiale ?? "ca", b: x, h: y };
+}
 function scrivi(testo) {
   const [c, ...a] = testo.trim().split(/\s+/);
-  const f = COMANDI[c?.toLowerCase()];
+  if (!c) return;
+  eco("Comando: " + testo.trim());
+  const f = COMANDI[c.toLowerCase()];
   if (!f) return eco(`Comando sconosciuto: «${c}». Scrivi aiuto.`, true);
   try { const r = f(a); if (r) eco(r); } catch (e) { eco(e.message, true); }
 }
 
 // --- finestre ---
-function finestra(f) {
-  stato.finestra = f;
-  for (const b of $("finestre").children) b.setAttribute("aria-selected", b.dataset.finestra === f);
-  aggiorna();
+const VISTE = { pianta: "Pianta", "3d": "3D", modello: "Modello", verifiche: "Verifiche", studio: "Studio", norme: "Norme" };
+function chiudi3d() { for (const v of viste3d.values()) v.distruggi(); viste3d.clear(); }
+function vista(i, v) { if (stato.finestre[i] === "3d" && v !== "3d") { viste3d.get(i)?.distruggi(); viste3d.delete(i); } stato.finestre[i] = v; stato.attiva = i; aggiorna(); }
+function disegnaFinestre() {
+  const cont = $("finestre");
+  if (cont.children.length !== stato.finestre.length) { chiudi3d(); cont.replaceChildren(...stato.finestre.map(() => crea("section", { className: "finestra" }))); }
+  stato.finestre.forEach((v, i) => {
+    const f = cont.children[i];
+    f.classList.toggle("attiva", i === stato.attiva);
+    f.onpointerdown = () => { if (stato.attiva !== i) { stato.attiva = i; for (const [k, x] of [...cont.children].entries()) x.classList.toggle("attiva", k === i); } };
+    let titolo = f.querySelector(".finestra-titolo"), corpo = f.querySelector(".finestra-corpo"), piede = f.querySelector(".finestra-piede");
+    if (!titolo) { titolo = crea("div", { className: "finestra-titolo" }); corpo = crea("div", { className: "finestra-corpo" }); piede = crea("div", { className: "finestra-piede" }); f.append(titolo, corpo, piede); }
+    titolo.replaceChildren(...Object.entries(VISTE).map(([k, t]) => { const b = crea("button", { type: "button", textContent: t, onclick: () => vista(i, k) }); b.setAttribute("aria-pressed", k === v); return b; }));
+    corpo.classList.toggle("tre-d", v === "3d");
+    if (v === "3d") {
+      if (!viste3d.has(i)) { corpo.replaceChildren(); viste3d.set(i, creaVista3D(corpo, { seleziona: (id) => seleziona(id) })); }
+      viste3d.get(i).aggiorna(stato.p, stato.layer, stato.sel, stato.disciplina);
+      piede.textContent = `Struttura · trascina per ruotare, rotella per lo zoom, clic per selezionare · pilastri, travi e solai colorati per tipo`;
+      return;
+    }
+    try {
+      const contenuto = { pianta: vistaPianta, modello: vistaModello, verifiche: vistaVerifiche, studio: vistaStudio, norme: vistaNorme }[v]();
+      corpo.replaceChildren(contenuto);
+    } catch (e) { corpo.replaceChildren(crea("p", { className: "testo-vista", textContent: e.message })); }
+    piede.textContent = v === "pianta" ? `Pianta · ${pianoAttivo().nome}, quota ${fmt(pianoAttivo().quota)} m · strumento: ${stato.strumento}` : VISTE[v];
+  });
 }
 const el = (t, a, testo, padre) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (testo != null) e.textContent = testo; padre?.appendChild(e); return e; };
+const attenuato = (e) => stato.disciplina !== "misto" && (e.materiale ?? "ca") !== stato.disciplina;
+const sezTesto = (e) => e.materiale === "acciaio" ? e.profilo : e.sez ? `${e.sez.b}×${e.sez.h}` : `${e.b}×${e.h}`;
 
-function vistaDisegno() {
-  const p = stato.p, pi = pianoAttivo();
+function vistaPianta() {
+  const p = stato.p, pi = pianoAttivo(), L = stato.layer;
   const xs = [0, 10, ...p.fili.map((f) => f.x)], ys = [0, 8, ...p.fili.map((f) => f.y)];
   const x0 = Math.min(...xs) - 2, x1 = Math.max(...xs) + 2, y0 = Math.min(...ys) - 2, y1 = Math.max(...ys) + 2;
   const svg = el("svg", { viewBox: `${x0} ${-y1} ${x1 - x0} ${y1 - y0}`, class: "pianta", role: "img", "aria-label": `Pianta di ${pi.nome}` });
-  const k = (x1 - x0) / 60;   // misura dei testi
+  const k = (x1 - x0) / 60;
   for (let x = Math.ceil(x0); x <= x1; x++) el("line", { x1: x, x2: x, y1: -y1, y2: -y0, class: x % 5 ? "lv-g1" : "lv-g5" }, null, svg);
   for (let y = Math.ceil(y0); y <= y1; y++) el("line", { y1: -y, y2: -y, x1: x0, x2: x1, class: y % 5 ? "lv-g1" : "lv-g5" }, null, svg);
   const rip = P.ripartizione(p).carichi;
-  for (const s of p.solai.filter((x) => x.piano === pi.id)) {
+  if (L.solai) for (const s of p.solai.filter((x) => x.piano === pi.id)) {
     const r = el("rect", { x: s.x0, y: -s.y1, width: s.x1 - s.x0, height: s.y1 - s.y0, class: "lv-solaio" + (stato.sel === s.id ? " lv-scelto" : ""), "data-id": s.id }, null, svg);
     el("title", {}, `${s.id}: g ${fmt(s.g)}, q ${fmt(s.q)} kN/m², orditura ${s.orditura}`, r);
     const cx = (s.x0 + s.x1) / 2, cy = -(s.y0 + s.y1) / 2, d = 0.35 * Math.min(s.x1 - s.x0, s.y1 - s.y0);
     el("line", s.orditura === "x" ? { x1: cx - d, x2: cx + d, y1: cy, y2: cy, class: "lv-orditura" } : { x1: cx, x2: cx, y1: cy - d, y2: cy + d, class: "lv-orditura" }, null, svg);
     el("text", { x: cx, y: cy - k * 0.8, "font-size": k * 1.6, "text-anchor": "middle" }, s.id, svg);
-    if (stato.aree) {
-      const m = s.orditura === "x" ? { x: s.x0, y: -s.y1, width: (s.x1 - s.x0) / 2, height: s.y1 - s.y0 } : { x: s.x0, y: -s.y1, width: s.x1 - s.x0, height: (s.y1 - s.y0) / 2 };
-      el("rect", { ...m, class: "lv-area-a" }, null, svg);
-    }
+    if (L.aree) el("rect", { ...(s.orditura === "x" ? { x: s.x0, y: -s.y1, width: (s.x1 - s.x0) / 2, height: s.y1 - s.y0 } : { x: s.x0, y: -s.y1, width: s.x1 - s.x0, height: (s.y1 - s.y0) / 2 }), class: "lv-area-a" }, null, svg);
   }
-  for (const t of p.travi.filter((x) => x.piano === pi.id)) {
-    const A = P.filo(p, t.a), B = P.filo(p, t.b), c = rip.get(t.id);
-    const l = el("line", { x1: A.x, y1: -A.y, x2: B.x, y2: -B.y, class: "lv-trave" + (stato.sel === t.id ? " lv-scelto" : ""), style: `stroke-width:${t.sez.b / 100}`, "data-id": t.id }, null, svg);
-    el("title", {}, `${t.id}: ${t.sez.b}×${t.sez.h} cm; dai solai g ${fmt(c.g)}, q ${fmt(c.q)} kN/m`, l);
-    el("text", { x: (A.x + B.x) / 2, y: -(A.y + B.y) / 2 - k * 0.6, "font-size": k * 1.3, "text-anchor": "middle", class: "lv-etichetta" }, `${t.id} ${t.sez.b}×${t.sez.h}`, svg);
+  if (L.travi) for (const t of p.travi.filter((x) => x.piano === pi.id)) {
+    const A = P.filo(p, t.a), B = P.filo(p, t.b), c = rip.get(t.id), s = P.sezioneElemento(p, t);
+    const l = el("line", { x1: A.x, y1: -A.y, x2: B.x, y2: -B.y, class: `lv-trave lv-${s.materiale}` + (stato.sel === t.id ? " lv-scelto" : ""), style: `stroke-width:${s.b / 100}; opacity:${attenuato(t) ? 0.3 : 1}`, "data-id": t.id }, null, svg);
+    el("title", {}, `${t.id}: ${s.nome}; dai solai g ${fmt(c.g)}, q ${fmt(c.q)} kN/m`, l);
+    el("text", { x: (A.x + B.x) / 2, y: -(A.y + B.y) / 2 - k * 0.6, "font-size": k * 1.3, "text-anchor": "middle", class: "lv-etichetta" }, `${t.id} ${sezTesto(t)}`, svg);
   }
   for (const f of p.fili) {
-    const c = p.pilastri.find((e) => e.filo === f.id && e.piano === pi.id);
-    if (c) { const r = el("rect", { x: f.x - c.b / 200, y: -f.y - c.h / 200, width: c.b / 100, height: c.h / 100, class: "lv-pilastro" + (stato.sel === c.id ? " lv-scelto" : ""), "data-id": c.id }, null, svg); el("title", {}, `${c.id}: ${c.b}×${c.h} cm sul filo ${f.id}`, r); }
+    const c = L.pilastri && p.pilastri.find((e) => e.filo === f.id && e.piano === pi.id);
+    if (c) { const s = P.sezioneElemento(p, c); const r = el("rect", { x: f.x - s.b / 200, y: -f.y - s.h / 200, width: s.b / 100, height: s.h / 100, class: `lv-pilastro lv-${s.materiale}` + (stato.sel === c.id ? " lv-scelto" : ""), style: `opacity:${attenuato(c) ? 0.3 : 1}`, "data-id": c.id }, null, svg); el("title", {}, `${c.id}: ${s.nome} sul filo ${f.id}`, r); }
+    if (!L.fili) continue;
     const g = el("circle", { cx: f.x, cy: -f.y, r: k * 0.3, class: "lv-filo" + (stato.attesa.includes(f.id) ? " atteso" : ""), "data-filo": f.id }, null, svg);
     el("title", {}, `${f.id} (${fmt(f.x)}; ${fmt(f.y)})`, g);
     el("text", { x: f.x + k * 0.7, y: -f.y + k * 1.6, "font-size": k * 1.3, class: "lv-nomefilo" }, f.id, svg);
   }
   svg.addEventListener("click", (ev) => clicPianta(ev, svg));
-  svg.addEventListener("pointermove", (ev) => { const q = punto(ev, svg); $("coordinate").textContent = `${pi.nome}, quota ${fmt(pi.quota)} m · x ${fmt(q.x, 2)} m, y ${fmt(q.y, 2)} m · strumento: ${stato.strumento}`; });
+  svg.addEventListener("pointermove", (ev) => { const q = punto(ev, svg); $("coordinate").textContent = `x ${fmt(q.x, 2)} · y ${fmt(q.y, 2)} · z ${fmt(pi.quota, 2)} m`; });
   return svg;
 }
 function punto(ev, svg) { const m = svg.getScreenCTM().inverse(), q = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(m); return { x: q.x, y: -q.y }; }
@@ -167,7 +284,8 @@ function clicPianta(ev, svg) {
   stato.attesa.push(idFilo);
   if (stato.attesa.length < 2) { eco(`${idFilo} scelto: ora il secondo filo.`); return aggiorna(); }
   const [a, b] = stato.attesa; stato.attesa = [];
-  scrivi(s === "trave" ? `trave ${a} ${b}` : `solaio ${a} ${b} ${Math.abs(P.filo(stato.p, a).x - P.filo(stato.p, b).x) <= Math.abs(P.filo(stato.p, a).y - P.filo(stato.p, b).y) ? "x" : "y"}`);
+  const A = P.filo(stato.p, a), B = P.filo(stato.p, b);
+  scrivi(s === "trave" ? `trave ${a} ${b}` : `solaio ${a} ${b} ${Math.abs(A.x - B.x) <= Math.abs(A.y - B.y) ? "x" : "y"}`);
 }
 
 function vistaModello() {
@@ -178,7 +296,7 @@ function vistaModello() {
   for (const a of m.aste) {
     const A = proietta(m.nodi[a.i - 1]), B = proietta(m.nodi[a.j - 1]);
     const l = el("line", { x1: A.u, y1: -A.v, x2: B.u, y2: -B.v, class: `lv-asta-${a.tipo}` + (stato.sel === a.elemento ? " lv-scelto" : ""), "data-id": a.elemento }, null, svg);
-    el("title", {}, `Asta ${a.id} (${a.elemento}): sezione ${a.sez.nome} cm, nodi ${a.i}-${a.j}${a.tipo === "trave" ? `, G ${fmt(a.g)} Q ${fmt(a.q)} kN/m` : ""}`, l);
+    el("title", {}, `Asta ${a.id} (${a.elemento}): ${a.sez.nome}, nodi ${a.i}-${a.j}${a.tipo === "trave" ? `, G ${fmt(a.g)} Q ${fmt(a.q)} kN/m` : ""}`, l);
     el("text", { x: (A.u + B.u) / 2, y: -(A.v + B.v) / 2 - k * 0.4, "font-size": k * 1.2, class: "lv-etichetta", "text-anchor": "middle" }, a.id, svg);
   }
   for (const n of m.nodi) {
@@ -188,143 +306,235 @@ function vistaModello() {
     el("text", { x: q.u + k * 0.5, y: -q.v + k * 1.3, "font-size": k * 1.1, class: "lv-nomefilo" }, n.id, svg);
   }
   svg.addEventListener("click", (ev) => seleziona(ev.target.dataset?.id ?? null));
-  const box = document.createElement("div");
-  const testo = document.createElement("p");
-  testo.textContent = `Modello generato dal disegno: ${m.nodi.length} nodi, ${m.aste.length} aste, ${m.nodi.filter((n) => n.vincolo === "incastro").length} incastri alla base. Numeri piccoli: aste (sopra) e nodi (sotto). Pilastri in blu, travi in verde.`;
-  box.append(testo, svg);
-  return box;
+  return crea("div", {}, crea("p", { className: "testo-vista", textContent: `Modello generato dal disegno: ${m.nodi.length} nodi, ${m.aste.length} aste, ${m.nodi.filter((n) => n.vincolo === "incastro").length} incastri alla base.` }), svg);
 }
 
 function vistaVerifiche() {
-  const box = document.createElement("div"), p = stato.p;
-  let telai = [];
-  try { telai = P.telai(p); } catch (e) { box.textContent = e.message; return box; }
-  box.innerHTML = `<h2>Telai piani</h2><p>Il calcolo spaziale arriva con il motore 3D (attività 3.1). Intanto ogni telaio piano si manda al motore 2D con i carichi ripartiti dai solai e la combinazione ${Object.entries(p.combinazione).map(([c, k]) => `${fmt(k)} ${c}`).join(" + ")} (NTC 2018 §2.5.3). Dopo il calcolo si vedono diagrammi, grafici e passi.</p>`;
-  const t = document.createElement("table");
-  t.innerHTML = `<thead><tr><th>Telaio</th><th>Aste</th><th></th></tr></thead>`;
-  const corpo = document.createElement("tbody");
+  const box = crea("div", { className: "testo-vista" }), p = stato.p;
+  const telai = P.telai(p), m = P.modelloCalcolo(p);
+  box.innerHTML = `<h2>Telai piani</h2><p>Ogni telaio va al motore 2D con i carichi ripartiti dai solai e la combinazione ${Object.entries(p.combinazione).map(([c, k]) => `${fmt(k)} ${c}`).join(" + ")} (${esc(norma(p.norma).rifComb)}). Il calcolo spaziale arriva con il motore 3D.</p>`;
+  const corpo = crea("tbody");
   for (const tl of telai) {
-    const tr = document.createElement("tr"), m = P.modelloCalcolo(p);
     const c = tl.direzione === "x" ? "y" : "x", n = m.aste.filter((a) => Math.abs(m.nodi[a.i - 1][c] - tl.valore) < 1e-6 && Math.abs(m.nodi[a.j - 1][c] - tl.valore) < 1e-6).length;
-    tr.innerHTML = `<td>${esc(tl.nome)}</td><td>${n}</td>`;
-    const td = document.createElement("td"), b = document.createElement("button"); b.textContent = "Calcola"; b.className = "primario";
-    b.onclick = () => mandaAlCalcolo(tl.direzione, tl.valore);
-    td.append(b); tr.append(td); corpo.append(tr);
+    corpo.append(crea("tr", {}, crea("td", { textContent: tl.nome }), crea("td", { textContent: n }), crea("td", {}, crea("button", { className: "primario", textContent: "Calcola", onclick: () => mandaAlCalcolo(tl.direzione, tl.valore) }))));
   }
-  t.append(corpo);
-  const d = document.createElement("div"); d.className = "scorri"; d.append(t);
-  box.append(d);
-  if (!telai.length) box.append(Object.assign(document.createElement("p"), { textContent: "Nessun telaio: disegna almeno una trave su due pilastri." }));
+  const t = crea("table", { innerHTML: "<thead><tr><th>Telaio</th><th>Aste</th><th></th></tr></thead>" }); t.append(corpo);
+  box.append(t);
+  if (!telai.length) box.append(crea("p", { textContent: "Nessun telaio: disegna almeno una trave su due pilastri." }));
   return box;
 }
 function mandaAlCalcolo(direzione, valore) {
-  const script = P.scriptTelaio(stato.p, { direzione, valore });
-  try { localStorage.setItem("script", script); } catch { /* memoria non disponibile */ }
+  try { localStorage.setItem("script", P.scriptTelaio(stato.p, { direzione, valore })); } catch { /* memoria non disponibile */ }
   location.href = "./";
   return "Apro il calcolo…";
 }
 
 function vistaStudio() {
-  const box = document.createElement("div"), p = stato.p, id = stato.sel;
-  if (!id) { box.innerHTML = "<h2>Studio</h2><p>Seleziona un elemento nel Disegno o nel Modello: qui compaiono i passi che portano ai suoi numeri.</p>"; return box; }
+  const box = crea("div", { className: "testo-vista" }), p = stato.p, id = stato.sel, k = p.combinazione;
+  if (!id) { box.innerHTML = "<h2>Studio</h2><p>Seleziona un elemento nella pianta, nel 3D o nel modello: qui compaiono i passi che portano ai suoi numeri.</p>"; return box; }
   const m = P.modelloCalcolo(p), a = m.aste.find((x) => x.elemento === id), s = p.solai.find((x) => x.id === id);
   let html = `<h2>Studio di ${esc(id)}</h2>`;
-  if (a?.tipo === "trave") html += `<ol class="passi">${a.conti.map((c) => `<li>${esc(c)}</li>`).join("")}<li>Totale: G = ${fmt(a.g)} kN/m, Q = ${fmt(a.q)} kN/m</li><li>Allo SLU: q<sub>d</sub> = 1,3 × ${fmt(a.g)} + 1,5 × ${fmt(a.q)} = ${fmt(1.3 * a.g + 1.5 * a.q)} kN/m (NTC 2018 [2.5.1])</li><li>Rigidezza: E = E<sub>cm</sub> = ${fmt(a.sez.E / 1000, 0)} N/mm², J = b h³/12 = ${fmt(a.sez.I * 1e8, 0)} cm⁴</li></ol>
-  <p class="nota">Il carico del solaio arriva per metà luce dei travetti: è lo schema di travetti semplicemente appoggiati. Con travetti continui la trave centrale prende di più: vedi l'equazione dei tre momenti nella Libreria.</p>`;
-  else if (a?.tipo === "pilastro") html += `<p>Pilastro ${esc(a.sez.nome)} cm, peso proprio 25 × ${a.sez.A.toFixed(3)} = ${fmt(a.g)} kN/m. Nel telaio piano lavora a pressoflessione: lo sforzo normale arriva dalle travi dei piani sopra.</p>`;
-  else if (s) html += `<p>Solaio ${fmt(s.x1 - s.x0)} × ${fmt(s.y1 - s.y0)} m, travetti in direzione ${s.orditura}, luce ${fmt(s.orditura === "x" ? s.x1 - s.x0 : s.y1 - s.y0)} m. Carichi: g = ${fmt(s.g)} kN/m², q = ${fmt(s.q)} kN/m². Ogni trave d'appoggio riceve il carico di una striscia larga metà luce.</p>`;
+  if (a?.tipo === "trave") html += `<ol class="passi">${a.conti.map((c) => `<li>${esc(c)}</li>`).join("")}<li>Totale: G = ${fmt(a.g)} kN/m, Q = ${fmt(a.q)} kN/m</li><li>Allo SLU (${esc(p.norma)}): q<sub>d</sub> = ${fmt(k.G)} × ${fmt(a.g)} + ${fmt(k.Q)} × ${fmt(a.q)} = ${fmt(k.G * a.g + k.Q * a.q)} kN/m (${esc(norma(p.norma).rifComb)})</li><li>Rigidezza: E = ${fmt(a.sez.E / 1000, 0)} N/mm², J = ${fmt(a.sez.I * 1e8, 0)} cm⁴ (${esc(P.MATERIALI[a.sez.materiale])})</li></ol>
+  <p class="nota">Il carico del solaio arriva per metà luce dei travetti: schema di travetti semplicemente appoggiati.</p>`;
+  else if (a?.tipo === "pilastro") html += `<p>Pilastro ${esc(a.sez.nome)}, ${esc(P.MATERIALI[a.sez.materiale].toLowerCase())}, peso proprio ${fmt(a.g, 3)} kN/m. Nel telaio piano lavora a pressoflessione: lo sforzo normale arriva dalle travi dei piani sopra.</p>`;
+  else if (s) html += `<p>Solaio ${fmt(s.x1 - s.x0)} × ${fmt(s.y1 - s.y0)} m, travetti in direzione ${s.orditura}, luce ${fmt(s.orditura === "x" ? s.x1 - s.x0 : s.y1 - s.y0)} m. Carichi: g = ${fmt(s.g)} kN/m², q = ${fmt(s.q)} kN/m².</p>`;
   box.innerHTML = html;
   return box;
 }
 
-// --- albero, proprietà, note ---
-function disegnaAlbero() {
-  const p = stato.p, ul = document.createElement("ul"); ul.className = "albero";
-  for (const r of [...P.riepilogo(p)].reverse()) {
-    const li = document.createElement("li"), b = document.createElement("button");
-    b.textContent = `${r.id} · ${r.nome} · ${fmt(r.quota)} m`; b.setAttribute("aria-pressed", r.id === pianoAttivo().id);
-    b.onclick = () => { stato.piano = r.id; finestra("disegno"); };
-    const sub = document.createElement("ul");
-    for (const e of [...r.pilastri, ...r.travi, ...r.solai]) {
-      const x = document.createElement("li"), c = document.createElement("button"); c.className = "voce";
-      c.textContent = `${e.id} ${e.filo ? "pilastro " + e.filo : e.a ? `trave ${e.a}-${e.b}` : "solaio"}`; c.setAttribute("aria-pressed", stato.sel === e.id);
-      c.onclick = () => { stato.piano = r.id; seleziona(e.id); };
-      x.append(c); sub.append(x);
-    }
-    li.append(b);
-    if (sub.children.length) { const d = document.createElement("details"); d.open = r.id === pianoAttivo().id; d.append(Object.assign(document.createElement("summary"), { textContent: `${r.pilastri.length} pilastri, ${r.travi.length} travi, ${r.solai.length} solai` }), sub); li.append(d); }
-    ul.append(li);
-  }
-  $("albero").replaceChildren(Object.assign(document.createElement("h2"), { textContent: "Progetto" }), ul,
-    Object.assign(document.createElement("p"), { className: "nota", textContent: `Fili fissi: ${p.fili.map((f) => f.id).join(", ") || "nessuno"}` }));
+// --- norme: confronto e aggiornamento ---
+function vistaNorme() {
+  const p = stato.p, box = crea("div", { className: "testo-vista" }), salvato = leggiNorme();
+  box.innerHTML = `<h2>Norme del mondo</h2><p>Norma del lavoro: <strong>${esc(p.norma)}</strong>. Cambiala qui sotto o in Preferenze: cambiano la combinazione di carico e i coefficienti dei materiali. Solo le norme segnate come verificate hanno ogni numero ricontrollato sul testo ufficiale; le altre servono per confronto e studio.</p>`;
+  const sel = crea("select", { ariaLabel: "Norma" }); for (const n of NORME) sel.add(new Option(`${n.paese} · ${n.id}`, n.id)); sel.value = p.norma;
+  sel.onchange = () => cambiaNorma(sel.value);
+  box.append(crea("p", {}, crea("label", { textContent: "Norma " }, sel), " ", crea("button", { type: "button", textContent: "Controlla aggiornamenti", onclick: () => aggiornaNorme(true) })));
+  const g = 5, q = 2, righe = confrontaCombinazioni(g, q);
+  const t = crea("table", { innerHTML: `<caption>Carico di progetto per g = ${g} e q = ${q} kN/m²</caption><thead><tr><th>Paese</th><th>Norma</th><th>Combinazione</th><th>q<sub>d</sub> [kN/m²]</th><th>Stato</th></tr></thead>` });
+  const corpo = crea("tbody");
+  for (const r of righe) corpo.append(crea("tr", { className: r.norma === p.norma ? "scelta" : "", innerHTML: `<td>${esc(r.paese)}</td><td>${esc(r.norma)}</td><td>${esc(r.formula)}</td><td>${fmt(r.qd)}</td><td>${r.verificata ? "verificata" : "da verificare"}</td>` }));
+  t.append(corpo); box.append(t);
+  box.append(crea("h3", { textContent: "Stato delle norme" }));
+  const ul = crea("ul");
+  for (const n of salvato?.norme ?? []) ul.append(crea("li", { innerHTML: `<strong>${esc(n.nome)}</strong> (${esc(n.paese)}): ${esc(n.stato)}. ${esc(n.nota)} Controllata il ${esc(n.controllata)}. <a href="${esc(n.fonte)}" target="_blank" rel="noopener">Fonte</a>` }));
+  box.append(salvato ? ul : crea("p", { textContent: "Premi «Controlla aggiornamenti» per scaricare lo stato delle norme." }));
+  if (salvato) box.append(crea("p", { className: "nota", textContent: `Archivio delle norme del ${salvato.aggiornato}; ultimo controllo ${new Date(salvato.controllo).toLocaleString("it-IT")}.` }));
+  return box;
 }
-function disegnaProprieta() {
-  const p = stato.p, id = stato.sel, box = $("proprieta");
-  const e = p.pilastri.find((x) => x.id === id) ?? p.travi.find((x) => x.id === id) ?? p.solai.find((x) => x.id === id);
-  if (!e) {
-    const s = p.sito;
-    box.innerHTML = `<h2>Dati generali</h2><dl><dt>Lavoro</dt><dd>${esc(p.titolo)}</dd><dt>Norma</dt><dd>${esc(p.norma)}</dd><dt>Materiali</dt><dd>${esc(p.cls)} · ${esc(p.acciaio)}</dd><dt>Sito</dt><dd>${esc(s.nome || "—")}${s.lat != null && s.lat !== "" ? `<br>${fmt(s.lat, 6)}°, ${fmt(s.lon, 6)}°` : ""}<br>quota ${fmt(s.quota || 0)} m · nord ${fmt(s.nord || 0)}°<br>${esc(s.crs)}</dd></dl><p class="nota">Seleziona un elemento per vederne le proprietà.</p>`;
+function cambiaNorma(id) {
+  const n = norma(id);
+  modifica((p) => { p.norma = n.id; p.combinazione = { ...n.combinazione }; });
+  eco(`Norma: ${n.id} (${n.paese}). Combinazione ${n.formula}.${n.verificata ? "" : " Valori da verificare sul testo ufficiale prima dell'uso professionale."}`, !n.verificata);
+}
+function leggiNorme() { try { return JSON.parse(localStorage.getItem(MEMORIA_NORME)); } catch { return null; } }
+/** Scarica l'archivio delle norme (prima dal sito pubblicato, poi dalla copia locale) e segnala cosa è cambiato. */
+async function aggiornaNorme(esplicito = false) {
+  const prima = leggiNorme();
+  let dati = null;
+  for (const url of ["https://mscigliuolo.github.io/travemaestra-app/app/norme.json", "norme.json"]) {
+    try {
+      const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(6000) });
+      if (r.ok) { dati = await r.json(); break; }
+    } catch { /* provo il successivo */ }
+  }
+  if (!dati) { if (esplicito) eco("Non riesco a scaricare l'archivio delle norme: controlla la connessione.", true); return; }
+  const cambiate = dati.norme.filter((n) => { const v = prima?.norme?.find((x) => x.id === n.id); return !v || v.stato !== n.stato || v.versione !== n.versione || v.nota !== n.nota; });
+  localStorage.setItem(MEMORIA_NORME, JSON.stringify({ ...dati, controllo: Date.now() }));
+  if (prima && cambiate.length) eco(`Norme aggiornate (${dati.aggiornato}): ${cambiate.map((n) => `${n.nome} → ${n.stato}`).join("; ")}.`);
+  else if (esplicito) eco(`Norme controllate: archivio del ${dati.aggiornato}, ${prima ? "nessuna novità" : `${dati.norme.length} norme`}.`);
+  if (stato.finestre.includes("norme")) aggiorna();
+}
+
+// --- pannelli: layer, progetto, proprietà, note ---
+function disegnaLato() {
+  for (const b of document.querySelectorAll("[data-lato]")) b.setAttribute("aria-pressed", b.dataset.lato === stato.lato);
+  const box = $("lato-sinistro");
+  if (stato.lato === "layer") {
+    const hex = (c) => "#" + c.toString(16).padStart(6, "0");
+    const voci = [["pilastri", "Pilastri", hex(COLORI.pilastro)], ["travi", "Travi", hex(COLORI.trave)], ["solai", "Solai", hex(COLORI.solaio)], ["fili", "Fili fissi", hex(COLORI.filo)], ["aree", "Aree di carico", "#a594d8"]];
+    const ul = crea("ul", { className: "layer" });
+    for (const [k, t, c] of voci) {
+      const i = crea("input", { type: "checkbox", checked: stato.layer[k], id: "layer-" + k, onchange: () => { stato.layer[k] = i.checked; aggiorna(); } });
+      ul.append(crea("li", {}, i, crea("span", { className: "campione", style: `background:${c}` }), crea("label", { htmlFor: "layer-" + k, textContent: t })));
+    }
+    box.replaceChildren(crea("p", { className: "nota", textContent: `Disciplina: ${NOMI_DISC[stato.disciplina]}` }), ul);
     return;
   }
-  const campi = e.sez ? [["b", "Base b [cm]", e.sez.b], ["h", "Altezza h [cm]", e.sez.h]] : e.orditura ? [["g", "g [kN/m²]", e.g], ["q", "q [kN/m²]", e.q]] : [["b", "Base b [cm]", e.b], ["h", "Altezza h [cm]", e.h]];
-  box.innerHTML = `<h2>${esc(e.id)}</h2><form id="prop" class="campi">${campi.map(([k, t, v]) => `<label>${t} <input name="${k}" type="number" step="any" min="0" value="${v}"></label>`).join("")}${e.orditura ? `<label>Orditura <select name="orditura"><option ${e.orditura === "x" ? "selected" : ""}>x</option><option ${e.orditura === "y" ? "selected" : ""}>y</option></select></label>` : ""}<button class="primario">Applica</button> <button type="button" id="prop-canc">Elimina</button></form>`;
-  $("prop").onsubmit = (ev) => {
+  const p = stato.p, ul = crea("ul", { className: "albero" });
+  for (const r of [...P.riepilogo(p)].reverse()) {
+    const b = crea("button", { textContent: `${r.id} · ${r.nome} · ${fmt(r.quota)} m`, onclick: () => { stato.piano = r.id; aggiorna(); } });
+    b.setAttribute("aria-pressed", r.id === pianoAttivo().id);
+    const sub = crea("ul");
+    for (const e of [...r.pilastri, ...r.travi, ...r.solai]) {
+      const c = crea("button", { textContent: `${e.id} ${e.filo ? "pilastro " + e.filo : e.a ? `trave ${e.a}-${e.b}` : "solaio"}`, onclick: () => { stato.piano = r.id; seleziona(e.id); } });
+      c.setAttribute("aria-pressed", stato.sel === e.id); sub.append(crea("li", {}, c));
+    }
+    const li = crea("li", {}, b);
+    if (sub.children.length) { const d = crea("details", { open: r.id === pianoAttivo().id }, crea("summary", { textContent: `${r.pilastri.length} pilastri, ${r.travi.length} travi, ${r.solai.length} solai` }), sub); li.append(d); }
+    ul.append(li);
+  }
+  box.replaceChildren(ul, crea("p", { className: "nota", textContent: `Fili fissi: ${p.fili.map((f) => f.id).join(", ") || "nessuno"}` }));
+}
+function griglia(gruppi) {
+  const dl = crea("dl", { className: "griglia-prop" });
+  for (const [titolo, righe] of gruppi) {
+    dl.append(crea("div", { className: "gruppo-prop", textContent: titolo }));
+    for (const [k, v] of righe) dl.append(crea("dt", { textContent: k }), v instanceof Node ? crea("dd", {}, v) : crea("dd", { textContent: v }));
+  }
+  return dl;
+}
+function disegnaProprieta() {
+  const p = stato.p, id = stato.sel, box = $("proprieta"), e = elemento(p, id);
+  const testa = crea("div", { className: "pannello-titolo" }, crea("span", { textContent: "Proprietà" }));
+  if (!e) {
+    const s = p.sito, u = P.periodoRiferimento(p.uso ?? {});
+    box.replaceChildren(testa, crea("div", {}, crea("h2", { textContent: p.titolo }), griglia([
+      ["Norma", [["Norma", p.norma], ["Combinazione", Object.entries(p.combinazione).map(([c, k]) => `${fmt(k)} ${c}`).join(" + ")], ["VN · CU · VR", `${u.VN} · ${fmt(u.CU)} · ${fmt(u.VR)} anni`]]],
+      ["Materiali", [["Calcestruzzo", p.cls], ["Armatura", p.acciaio], ["Legno", p.legno ?? "GL24h"]]],
+      ["Sito", [["Località", s.nome || "—"], ["Lat, lon", s.lat != null && s.lat !== "" ? `${fmt(s.lat, 6)}°, ${fmt(s.lon, 6)}°` : "—"], ["Quota, nord", `${fmt(s.quota || 0)} m, ${fmt(s.nord || 0)}°`], ["Sistema", s.crs]]],
+    ]), crea("p", { className: "nota", textContent: "Seleziona un elemento per vederne le proprietà." })));
+    return;
+  }
+  const tipo = e.orditura ? "solaio" : e.filo ? "pilastro" : "trave";
+  const ingresso = (nome, valore, attr = {}) => crea("input", { name: nome, value: valore ?? "", ...attr });
+  const form = crea("form", {});
+  let gruppi;
+  if (tipo === "solaio") gruppi = [["Carichi", [["g [kN/m²]", ingresso("g", e.g, { type: "number", step: "any", min: 0 })], ["q [kN/m²]", ingresso("q", e.q, { type: "number", step: "any", min: 0 })], ["Orditura", (() => { const s = crea("select", { name: "orditura" }); s.add(new Option("x")); s.add(new Option("y")); s.value = e.orditura; return s; })()]]]];
+  else {
+    const mat = e.materiale ?? "ca", sez = P.sezioneElemento(p, e);
+    const sm = crea("select", { name: "materiale" }); for (const [k, t] of Object.entries(P.MATERIALI)) sm.add(new Option(t, k)); sm.value = mat;
+    const righe = [["Materiale", sm]];
+    if (mat === "acciaio") { const sp = crea("select", { name: "profilo" }); for (const k of Object.keys(P.PROFILI_ACCIAIO)) sp.add(new Option(k)); sp.value = e.profilo; righe.push(["Profilo", sp]); }
+    else {
+      const b = e.sez ? e.sez.b : e.b, h = e.sez ? e.sez.h : e.h;
+      righe.push(["Base b [cm]", ingresso("b", b, { type: "number", step: "any", min: 1 })], ["Altezza h [cm]", ingresso("h", h, { type: "number", step: "any", min: 1 })]);
+      if (mat === "legno") { const sc = crea("select", { name: "classe" }); for (const c of CLASSI_LEGNO) sc.add(new Option(c.nome)); sc.value = e.classe ?? p.legno ?? "GL24h"; righe.push(["Classe", sc]); }
+    }
+    gruppi = [["Sezione", righe], ["Calcolo", [["A", `${fmt(sez.A * 1e4, 1)} cm²`], ["J", `${fmt(sez.I * 1e8, 0)} cm⁴`], ["E", `${fmt(sez.E / 1000, 0)} N/mm²`], ["Peso proprio", `${fmt(sez.peso, 3)} kN/m`]]],
+      ["Posizione", tipo === "pilastro" ? [["Filo", e.filo], ["Piano", e.piano]] : [["Fili", `${e.a} – ${e.b}`], ["Piano", e.piano]]]];
+  }
+  form.append(griglia(gruppi), crea("div", { className: "azioni" }, crea("button", { className: "primario", textContent: "Applica" }), crea("button", { type: "button", textContent: "Elimina", onclick: () => scrivi(`cancella ${id}`) })));
+  form.onchange = (ev) => { if (ev.target.name === "materiale") form.requestSubmit(); };
+  form.onsubmit = (ev) => {
     ev.preventDefault();
-    const v = Object.fromEntries(new FormData(ev.target));
+    const v = Object.fromEntries(new FormData(form));
     modifica((q) => {
-      const x = q.pilastri.find((k) => k.id === id) ?? q.travi.find((k) => k.id === id) ?? q.solai.find((k) => k.id === id);
-      for (const k of ["b", "h", "g", "q"]) if (v[k] != null) { const n = numero(v[k]); if (!(n >= 0) || ((k === "b" || k === "h") && !(n > 0))) throw new Error(`${k}: serve un numero positivo.`); if (x.sez) x.sez[k] = n; else x[k] = n; }
+      const x = elemento(q, id);
+      for (const k of ["g", "q"]) if (v[k] != null) { const n = numero(v[k]); if (!(n >= 0)) throw new Error(`${k}: serve un numero non negativo.`); x[k] = n; }
       if (v.orditura) x.orditura = v.orditura;
+      for (const k of ["b", "h"]) if (v[k] != null && v[k] !== "") { const n = numero(v[k]); if (!(n > 0)) throw new Error(`${k}: serve un numero positivo.`); if (x.sez) x.sez[k] = n; else x[k] = n; }
+      if (v.materiale) {
+        x.materiale = v.materiale;
+        if (v.materiale === "acciaio") x.profilo = v.profilo ?? x.profilo ?? (tipo === "pilastro" ? "HE 200 B" : "IPE 270"); else delete x.profilo;
+        if (v.materiale === "legno") x.classe = v.classe ?? x.classe ?? q.legno ?? "GL24h"; else delete x.classe;
+      }
+      P.sezioneElemento(q, x);
     });
     eco(`${id} aggiornato.`);
   };
-  $("prop-canc").onclick = () => scrivi(`cancella ${id}`);
+  box.replaceChildren(testa, crea("div", {}, crea("h2", { textContent: `${id} · ${tipo}` }), form));
 }
 function disegnaNote() {
   let note = [];
   try { note = P.modelloCalcolo(stato.p).note; } catch (e) { note = [{ testo: e.message, elementi: [] }]; }
-  $("note").replaceChildren(...(note.length ? note : [{ testo: "Nessun avviso: il modello è coerente.", elementi: [] }]).map((n) => {
-    const b = document.createElement("button"); b.className = "nota-voce"; b.textContent = n.testo;
-    b.disabled = !n.elementi.length; b.onclick = () => seleziona(n.elementi[0]);
-    return b;
-  }));
+  $("conta-note").textContent = note.length ? `${note.length} avvisi` : "nessun avviso";
+  $("note").replaceChildren(...(note.length ? note : [{ testo: "Il modello è coerente.", elementi: [], ok: true }]).map((n) =>
+    crea("button", { className: "nota-voce" + (n.ok ? " ok" : ""), textContent: n.testo, disabled: !n.elementi.length, onclick: () => seleziona(n.elementi[0]) })));
 }
 
 function aggiorna() {
-  $("titolo-lavoro").textContent = `${stato.p.titolo} · ${stato.p.norma} · ${stato.p.cls}`;
-  const v = { disegno: vistaDisegno, modello: vistaModello, verifiche: vistaVerifiche, studio: vistaStudio }[stato.finestra];
-  try { $("vista").replaceChildren(v()); } catch (e) { $("vista").textContent = e.message; }
-  disegnaAlbero(); disegnaProprieta(); disegnaNote();
+  $("titolo-lavoro").textContent = `${stato.p.titolo} · ${stato.p.norma} · ${NOMI_DISC[stato.disciplina]}`;
+  disegnaFinestre(); disegnaLato(); disegnaProprieta(); disegnaNote();
 }
 
-// --- procedura guidata ---
-let passoGuidata = 1, soloDati = false;
-function apriGuidata(dati = false) {
-  soloDati = dati; passoGuidata = 1;
-  const f = $("guidata-form"), p = stato.p;
-  if (dati && p) { f.titolo.value = p.titolo; f.cls.value = p.cls; f.acciaio.value = p.acciaio; for (const k of ["nome", "lat", "lon", "quota", "nord", "crs"]) f[k].value = p.sito[k] ?? ""; }
-  mostraPasso(); $("guidata").showModal();
+// --- preferenze (anche per un lavoro nuovo) ---
+let prefNuovo = false;
+function schedaPref(nome) {
+  for (const b of $("pref-schede").children) b.setAttribute("aria-selected", b.textContent === nome);
+  for (const fs of $("pref").querySelectorAll("fieldset")) fs.hidden = fs.dataset.scheda !== nome;
 }
-function mostraPasso() {
-  const ultimo = soloDati ? 3 : 4;
-  for (const fs of $("guidata-form").querySelectorAll("fieldset")) fs.hidden = Number(fs.dataset.passo) !== passoGuidata;
-  $("guidata-passo").textContent = `· passo ${passoGuidata} di ${ultimo}`;
-  $("guidata-indietro").disabled = passoGuidata === 1;
-  $("guidata-avanti").textContent = passoGuidata === ultimo ? "Fine" : "Avanti";
+function preferenze(nuovoLavoro, scheda = "Generali") {
+  prefNuovo = nuovoLavoro;
+  const f = $("pref"), p = stato.p;
+  $("pref-titolo").textContent = nuovoLavoro ? "Nuovo lavoro" : `Preferenze · ${p.norma}`;
+  const nomi = ["Generali", "Sito", "Materiali", "Combinazioni", ...(nuovoLavoro ? ["Piani"] : [])];
+  $("pref-schede").replaceChildren(...nomi.map((n) => crea("button", { type: "button", role: "tab", textContent: n, onclick: () => schedaPref(n) })));
+  if (!nuovoLavoro) {
+    f.titolo.value = p.titolo; f.norma.value = p.norma; f.cls.value = p.cls; f.acciaio.value = p.acciaio; f.legno.value = p.legno ?? "GL24h";
+    f.gG.value = p.combinazione.G; f.gQ.value = p.combinazione.Q;
+    const u = p.uso ?? {}; f.tipo.value = u.tipo ?? 2; f.VN.value = u.VN ?? 50; f.classe.value = u.classe ?? "II";
+    for (const k of ["nome", "lat", "lon", "quota", "nord", "crs"]) f[k].value = p.sito[k] ?? "";
+  }
+  mostraVR(); schedaPref(scheda); $("preferenze").showModal();
 }
-function fineGuidata() {
-  const f = $("guidata-form"), n = (k) => (f[k].value === "" ? null : numero(f[k].value));
-  const dati = { titolo: f.titolo.value || "Nuovo lavoro", norma: f.norma.value, cls: f.cls.value, acciaio: f.acciaio.value, sito: { nome: f.nome.value, lat: n("lat"), lon: n("lon"), quota: n("quota") ?? 0, nord: n("nord") ?? 0, crs: f.crs.value } };
-  if (dati.sito.lat != null && Math.abs(dati.sito.lat) > 90 || dati.sito.lon != null && Math.abs(dati.sito.lon) > 180) { eco("Latitudine fra -90 e 90, longitudine fra -180 e 180.", true); return false; }
-  if (soloDati) { modifica((p) => Object.assign(p, dati, { sito: dati.sito })); return true; }
-  modifica((p) => {
-    const nuovo = P.nuovoProgetto(dati);
-    if (!f.vuoto.checked) P.edificioTipo(nuovo, { lx: lista(f.lx.value), ly: lista(f.ly.value), h: lista(f.h.value) });
-    for (const k of Object.keys(p)) delete p[k];
-    Object.assign(p, nuovo);
-  });
-  stato.piano = stato.p.piani.at(-1).id; stato.sel = null; aggiorna();
-  return true;
+function mostraVR() {
+  const f = $("pref");
+  try { const u = P.periodoRiferimento({ tipo: numero(f.tipo.value), VN: numero(f.VN.value), classe: f.classe.value }); $("pref-vr").textContent = `VR = VN · CU = ${fmt(u.VN)} × ${fmt(u.CU)} = ${fmt(u.VR)} anni (NTC 2018 [2.4.1]).`; $("pref-vr").classList.remove("errore"); }
+  catch (e) { $("pref-vr").textContent = e.message; $("pref-vr").classList.add("errore"); }
+}
+function confermaPref() {
+  const f = $("pref"), n = (k) => (f[k].value === "" ? null : numero(f[k].value));
+  const uso = { tipo: numero(f.tipo.value), VN: numero(f.VN.value), classe: f.classe.value };
+  const dati = { titolo: f.titolo.value || "Nuovo lavoro", norma: f.norma.value, cls: f.cls.value, acciaio: f.acciaio.value, legno: f.legno.value, uso,
+    combinazione: { G: numero(f.gG.value), Q: numero(f.gQ.value) },
+    sito: { nome: f.nome.value, lat: n("lat"), lon: n("lon"), quota: n("quota") ?? 0, nord: n("nord") ?? 0, crs: f.crs.value } };
+  try {
+    P.periodoRiferimento(uso);
+    if (!(dati.combinazione.G > 0 && dati.combinazione.Q > 0)) throw new Error("I coefficienti γG e γQ devono essere positivi.");
+    if ((dati.sito.lat != null && Math.abs(dati.sito.lat) > 90) || (dati.sito.lon != null && Math.abs(dati.sito.lon) > 180)) throw new Error("Latitudine fra -90 e 90, longitudine fra -180 e 180.");
+  } catch (e) { eco(e.message, true); mostraVR(); return; }
+  if (!prefNuovo) modifica((p) => Object.assign(p, dati));
+  else {
+    modifica((p) => {
+      const nuovoP = P.nuovoProgetto(dati);
+      if (!f.vuoto.checked) P.edificioTipo(nuovoP, { lx: lista(f.lx.value), ly: lista(f.ly.value), h: lista(f.h.value), materiale: stato.disciplina });
+      for (const k of Object.keys(p)) delete p[k];
+      Object.assign(p, nuovoP);
+    });
+    stato.piano = stato.p.piani.at(-1).id; stato.sel = null; aggiorna();
+  }
+  $("preferenze").close();
+  eco(prefNuovo ? `Nuovo lavoro «${dati.titolo}».` : "Preferenze aggiornate.");
 }
 
 // --- file ---
@@ -347,21 +557,35 @@ function apriFile() {
 }
 
 // --- avvio ---
-for (const k of CLASSI_CLS) $("guidata-form").cls.add(new Option(k));
-$("guidata-form").cls.value = "C25/30";
-$("guidata-avanti").onclick = () => { const ultimo = soloDati ? 3 : 4; if (passoGuidata < ultimo) { passoGuidata++; mostraPasso(); } else if (fineGuidata()) $("guidata").close(); };
-$("guidata-indietro").onclick = () => { passoGuidata = Math.max(1, passoGuidata - 1); mostraPasso(); };
-for (const b of $("finestre").children) b.onclick = () => finestra(b.dataset.finestra);
+const f = $("pref");
+for (const k of CLASSI_CLS) f.cls.add(new Option(k));
+f.cls.value = "C25/30";
+f.norma.replaceChildren(...NORME.map((n) => new Option(`${n.paese} · ${n.id}${n.verificata ? "" : " (da verificare)"}`, n.id)));
+f.norma.onchange = () => { const n = norma(f.norma.value); f.gG.value = n.combinazione.G; f.gQ.value = n.combinazione.Q; };
+for (const t of P.TIPI_COSTRUZIONE) f.tipo.add(new Option(`${t.tipo} · ${t.nome} (VN ≥ ${t.VN})`, t.tipo));
+for (const [k, u] of Object.entries(P.CLASSI_USO)) f.classe.add(new Option(`${k} · ${u.nome} (CU ${fmt(u.CU)})`, k));
+f.tipo.value = 2; f.classe.value = "II";
+f.tipo.onchange = () => { f.VN.value = P.TIPI_COSTRUZIONE.find((t) => t.tipo === numero(f.tipo.value)).VN; mostraVR(); };
+f.VN.oninput = f.classe.onchange = mostraVR;
+const sl = crea("label", { textContent: "Legno strutturale " }), sLegno = crea("select", { name: "legno" });
+for (const c of CLASSI_LEGNO) sLegno.add(new Option(c.nome)); sLegno.value = "GL24h"; sl.append(sLegno);
+f.querySelector('[data-scheda="Materiali"]').insertBefore(sl, f.querySelector('[data-scheda="Materiali"] .nota'));
+$("pref-ok").onclick = confermaPref;
+for (const b of document.querySelectorAll("[data-lato]")) b.onclick = () => { stato.lato = b.dataset.lato; disegnaLato(); };
 $("riga").onsubmit = (ev) => { ev.preventDefault(); scrivi($("comando").value); $("comando").value = ""; };
 document.addEventListener("keydown", (ev) => {
-  if (ev.target.closest?.("input, select, textarea")) return;
+  if (ev.target.closest?.("input, select, textarea, dialog")) return;
   if (ev.ctrlKey && ev.key === "z") { ev.preventDefault(); annulla(); }
   else if (ev.ctrlKey && ev.key === "y") { ev.preventDefault(); ripeti(); }
-  else if (ev.key === "Escape") { stato.attesa = []; strumento("seleziona"); disegnaNastro(); }
+  else if (ev.key === "Escape") { stato.attesa = []; strumento("seleziona"); }
   else if (ev.key === "Delete" && stato.sel) scrivi(`cancella ${stato.sel}`);
 });
 stato.p = carica() ?? P.edificioTipo(P.nuovoProgetto({ titolo: "Edificio di esempio" }));
 stato.piano = stato.p.piani.at(-1).id;
-disegnaNastro(); aggiorna();
-$("aiuto-comando").textContent = "Scegli un gruppo di comandi qui sopra. Ogni comando si può anche scrivere nella riga in basso: prova «aiuto».";
+disegnaRapidi(); disegnaNastro(); aggiorna();
+aiuto("Scegli un comando nel nastro qui sopra, oppure scrivilo nella riga Comando: prova «aiuto».");
+eco("TraveMaestra pronto. Scrivi «aiuto» per l'elenco dei comandi.");
+// controllo automatico delle norme una volta a settimana
+const ultimo = leggiNorme()?.controllo ?? 0;
+if (Date.now() - ultimo > 7 * 864e5) aggiornaNorme(false);
 globalThis.lavoro = { stato, scrivi, P };

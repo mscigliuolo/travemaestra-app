@@ -2,19 +2,82 @@
 // Il modello di calcolo nasce dal disegno: nodi dove i fili incontrano i piani, aste dagli elementi,
 // carichi dei solai ripartiti sulle travi che li sostengono. Funzioni pure, provate in strumenti/prova_progetto.ts.
 import { calcestruzzo } from "./materiali.js";
+import { CLASSI_LEGNO } from "./legno.js";
 
 const TOLL = 1e-6;
 const arrot = (v) => Math.round(v * 1e6) / 1e6;
 const uguale = (a, b) => Math.abs(a - b) <= TOLL;
-const GAMMA_CLS = 25;   // kN/m³, peso del calcestruzzo armato (NTC 2018 Tab. 3.1.I)
+/** Pesi dell'unità di volume [kN/m³], NTC 2018 Tab. 3.1.I: per il legno il valore alto dell'intervallo. */
+export const PESI = { ca: 25, acciaio: 78.5, conifere: 6, latifoglie: 8 };
+/** Materiali degli elementi e discipline (come le categorie di un programma BIM). */
+export const MATERIALI = { ca: "Calcestruzzo armato", acciaio: "Acciaio", legno: "Legno" };
+export const DISCIPLINE = { ca: "Calcestruzzo", acciaio: "Acciaio", legno: "Legno", misto: "Misto" };
+/**
+ * Profili in acciaio disponibili nel motore: A [cm²], I [cm⁴] attorno all'asse forte, h e b [mm].
+ * A e I come in motore/travemaestra/profili.py; h e b sono le misure nominali di catalogo. L'archivio completo è l'attività PR.1.
+ */
+export const PROFILI_ACCIAIO = {
+  "IPE 220": { A: 33.37, I: 2772, h: 220, b: 110 },
+  "IPE 270": { A: 45.94, I: 5790, h: 270, b: 135 },
+  "IPE 330": { A: 62.61, I: 11770, h: 330, b: 160 },
+  "HE 200 B": { A: 78.1, I: 5696, h: 200, b: 200 },
+};
+export const E_ACCIAIO = 210000;   // N/mm², NTC 2018 §11.3.4.1
+
+/** Sezione di calcolo di un pilastro o di una trave secondo il suo materiale: A [m²], I [m⁴], E [kN/m²], peso [kN/m], misure in cm. */
+export function sezioneElemento(p, e) {
+  const materiale = e.materiale ?? "ca";
+  if (materiale === "acciaio") {
+    const nome = e.profilo ?? "IPE 270", s = PROFILI_ACCIAIO[nome] ?? errore(`Profilo ${nome} non in archivio. Disponibili: ${Object.keys(PROFILI_ACCIAIO).join(", ")}.`);
+    const A = s.A * 1e-4;
+    return { nome, materiale, A, I: s.I * 1e-8, E: E_ACCIAIO * 1e3, peso: PESI.acciaio * A, b: s.b / 10, h: s.h / 10, contoPeso: `78,5 × ${s.A} cm² = ${arrot(PESI.acciaio * A)} kN/m` };
+  }
+  const b = e.sez ? e.sez.b : e.b, h = e.sez ? e.sez.h : e.h, A = b * h * 1e-4, I = b * h ** 3 / 12 * 1e-8;
+  if (!(b > 0 && h > 0)) errore(`${e.id}: la sezione deve avere b e h positivi.`);
+  if (materiale === "legno") {
+    const classe = e.classe ?? p.legno ?? "GL24h", k = CLASSI_LEGNO.find((x) => x.nome === classe) ?? errore(`Classe di legno ${classe} sconosciuta.`);
+    const g = classe.startsWith("D") ? PESI.latifoglie : PESI.conifere;
+    return { nome: `${b}×${h} ${classe}`, materiale, A, I, E: k.E0 * 1e3, peso: g * A, b, h, contoPeso: `${g} × ${b / 100} × ${h / 100} = ${arrot(g * A)} kN/m` };
+  }
+  if (materiale !== "ca") errore(`Materiale ${materiale} sconosciuto.`);
+  return { nome: `${b}×${h} c.a.`, materiale, A, I, E: calcestruzzo(p.cls).Ecm * 1e3, peso: PESI.ca * A, b, h, contoPeso: `25 × ${b / 100} × ${h / 100} = ${arrot(PESI.ca * A)} kN/m` };
+}
+const opzioniMateriale = ({ materiale = "ca", profilo, classe } = {}) => {
+  if (!MATERIALI[materiale]) errore(`Materiale ${materiale} sconosciuto: ca, acciaio o legno.`);
+  if (materiale === "acciaio" && profilo && !PROFILI_ACCIAIO[profilo]) errore(`Profilo ${profilo} non in archivio. Disponibili: ${Object.keys(PROFILI_ACCIAIO).join(", ")}.`);
+  return { materiale, ...(materiale === "acciaio" ? { profilo: profilo ?? "IPE 270" } : {}), ...(materiale === "legno" && classe ? { classe } : {}) };
+};
+
+/** Tipi di costruzione e vita nominale minima VN in anni: NTC 2018 Tab. 2.4.I. */
+export const TIPI_COSTRUZIONE = [
+  { tipo: 1, nome: "Costruzioni temporanee e provvisorie", VN: 10 },
+  { tipo: 2, nome: "Costruzioni con livelli di prestazioni ordinari", VN: 50 },
+  { tipo: 3, nome: "Costruzioni con livelli di prestazioni elevati", VN: 100 },
+];
+/** Coefficiente d'uso CU per classe d'uso: NTC 2018 §2.4.2 e Tab. 2.4.II. */
+export const CLASSI_USO = {
+  I: { CU: 0.7, nome: "Presenza solo occasionale di persone, edifici agricoli" },
+  II: { CU: 1.0, nome: "Normali affollamenti, industrie non pericolose" },
+  III: { CU: 1.5, nome: "Affollamenti significativi, industrie pericolose" },
+  IV: { CU: 2.0, nome: "Funzioni pubbliche o strategiche importanti" },
+};
+/** Periodo di riferimento per l'azione sismica VR = VN · CU [2.4.1]. VN non può scendere sotto il minimo del tipo. */
+export function periodoRiferimento({ tipo = 2, VN = null, classe = "II" } = {}) {
+  const t = TIPI_COSTRUZIONE.find((x) => x.tipo === Number(tipo)) ?? errore("Tipo di costruzione 1, 2 o 3.");
+  const u = CLASSI_USO[classe] ?? errore("Classe d'uso I, II, III o IV.");
+  const vn = VN == null ? t.VN : Number(VN);
+  if (!(vn >= t.VN)) errore(`Per il tipo ${t.tipo} la vita nominale non può essere minore di ${t.VN} anni (Tab. 2.4.I).`);
+  return { VN: vn, CU: u.CU, VR: vn * u.CU };
+}
 
 /** Dati generali del lavoro, come escono dalla procedura guidata. */
 export function nuovoProgetto({ titolo = "Nuovo lavoro", norma = "NTC 2018", cls = "C25/30", acciaio = "B450C",
   sito = { nome: "", lat: null, lon: null, quota: 0, nord: 0, crs: "EPSG:6707", est: 0, nordM: 0 },
-  combinazione = { G: 1.3, Q: 1.5 } } = {}) {
+  combinazione = { G: 1.3, Q: 1.5 }, uso = { tipo: 2, VN: 50, classe: "II" }, legno = "GL24h", carpenteria = "S275" } = {}) {
   calcestruzzo(cls);   // controlla che la classe esista
+  periodoRiferimento(uso);
   return {
-    titolo, norma, cls, acciaio, sito: { ...sito }, combinazione: { ...combinazione },
+    titolo, norma, cls, acciaio, legno, carpenteria, sito: { ...sito }, combinazione: { ...combinazione }, uso: { ...uso },
     piani: [{ id: "P0", nome: "Fondazione", quota: 0 }],
     fili: [], pilastri: [], travi: [], solai: [], contatore: 1,
   };
@@ -47,21 +110,21 @@ export const grigliaFili = (p, xs, ys) => ys.flatMap((y) => xs.map((x) => aggiun
 
 // --- elementi ---
 /** Pilastro sul filo, dal piano sotto fino al piano indicato. Sezione b × h in cm. */
-export function pilastro(p, idFilo, idPiano, { b = 30, h = 30 } = {}) {
+export function pilastro(p, idFilo, idPiano, { b = 30, h = 30, ...mat } = {}) {
   filo(p, idFilo);
   if (!pianoSotto(p, idPiano)) errore("Un pilastro va dal piano sotto a quello scelto: sotto la fondazione non c'è niente.");
   if (p.pilastri.some((e) => e.filo === idFilo && e.piano === idPiano)) errore(`Sul filo ${idFilo} c'è già un pilastro a questo piano.`);
-  const e = { id: nuovoId(p, "C"), filo: idFilo, piano: idPiano, b, h };
+  const e = { id: nuovoId(p, "C"), filo: idFilo, piano: idPiano, b, h, ...opzioniMateriale(mat) };
   p.pilastri.push(e);
   return e;
 }
 /** Trave fra due fili, alla quota del piano. Sezione b × h in cm. */
-export function trave(p, idA, idB, idPiano, { b = 30, h = 50 } = {}) {
+export function trave(p, idA, idB, idPiano, { b = 30, h = 50, ...mat } = {}) {
   if (idA === idB) errore("Una trave unisce due fili diversi.");
   filo(p, idA); filo(p, idB); piano(p, idPiano);
   const stessa = (e) => e.piano === idPiano && ((e.a === idA && e.b === idB) || (e.a === idB && e.b === idA));
   if (p.travi.some(stessa)) errore(`Fra ${idA} e ${idB} c'è già una trave a questo piano.`);
-  const e = { id: nuovoId(p, "T"), a: idA, b: idB, piano: idPiano, sez: { b, h } };
+  const e = { id: nuovoId(p, "T"), a: idA, b: idB, piano: idPiano, sez: { b, h }, ...opzioniMateriale(mat) };
   p.travi.push(e);
   return e;
 }
@@ -90,22 +153,24 @@ export function copiaPiano(p, da, a) {
   if (da === a) errore("Scegli due piani diversi.");
   let n = 0;
   for (const e of p.pilastri.filter((x) => x.piano === da)) { try { pilastro(p, e.filo, a, e); n++; } catch { /* già presente */ } }
-  for (const e of p.travi.filter((x) => x.piano === da)) { try { trave(p, e.a, e.b, a, e.sez); n++; } catch { /* già presente */ } }
+  for (const e of p.travi.filter((x) => x.piano === da)) { try { trave(p, e.a, e.b, a, { ...e.sez, materiale: e.materiale, profilo: e.profilo, classe: e.classe }); n++; } catch { /* già presente */ } }
   for (const e of p.solai.filter((x) => x.piano === da)) { p.solai.push({ ...e, id: nuovoId(p, "S"), piano: a }); n++; }
   return n;
 }
 /** Edificio di partenza: campate in x e y (m), altezze di interpiano (m). */
-export function edificioTipo(p, { lx = [5, 5], ly = [4.5], h = [3.2, 3] } = {}) {
+export function edificioTipo(p, { lx = [5, 5], ly = [4.5], h = [3.2, 3], materiale = "ca" } = {}) {
+  const tipo = { ca: [{}, {}, { b: 30, h: 40 }], acciaio: [{ materiale, profilo: "HE 200 B" }, { materiale, profilo: "IPE 330" }, { materiale, profilo: "IPE 270" }], legno: [{ materiale, b: 24, h: 24 }, { materiale, b: 20, h: 44 }, { materiale, b: 16, h: 36 }] }[materiale === "misto" ? "ca" : materiale];
+  if (!tipo) errore("Materiale: ca, acciaio, legno o misto.");
   const cum = (v) => v.reduce((s, d) => [...s, arrot(s.at(-1) + d)], [0]);
   const X = cum(lx), Y = cum(ly);
   grigliaFili(p, X, Y);
   let quota = 0;
   h.forEach((d, i) => { quota = arrot(quota + d); aggiungiPiano(p, i === h.length - 1 ? "Copertura" : `Piano ${i + 1}`, quota); });
   for (const pi of p.piani.slice(1)) {
-    for (const f of p.fili) pilastro(p, f.id, pi.id);
+    for (const f of p.fili) pilastro(p, f.id, pi.id, tipo[0]);
     const idDi = (x, y) => p.fili.find((f) => uguale(f.x, x) && uguale(f.y, y)).id;
-    for (const y of Y) for (let i = 0; i < X.length - 1; i++) trave(p, idDi(X[i], y), idDi(X[i + 1], y), pi.id);
-    for (const x of X) for (let j = 0; j < Y.length - 1; j++) trave(p, idDi(x, Y[j]), idDi(x, Y[j + 1]), pi.id, { b: 30, h: 40 });
+    for (const y of Y) for (let i = 0; i < X.length - 1; i++) trave(p, idDi(X[i], y), idDi(X[i + 1], y), pi.id, { ...tipo[1], ...(materiale === "misto" ? { materiale: "acciaio", profilo: "IPE 330" } : {}) });
+    for (const x of X) for (let j = 0; j < Y.length - 1; j++) trave(p, idDi(x, Y[j]), idDi(x, Y[j + 1]), pi.id, materiale === "misto" ? { materiale: "legno", b: 16, h: 36 } : tipo[2]);
     for (let i = 0; i < X.length - 1; i++) for (let j = 0; j < Y.length - 1; j++) solaio(p, idDi(X[i], Y[j]), idDi(X[i + 1], Y[j + 1]), pi.id, { orditura: "y" });
   }
   return p;
@@ -151,23 +216,25 @@ export function modelloCalcolo(p) {
     if (!n) { n = { id: nodi.length + 1, filo: f.id, x: f.x, y: f.y, z, vincolo: uguale(z, p.piani[0].quota) ? "incastro" : "libero" }; nodi.push(n); }
     return n;
   };
-  const Ecm = calcestruzzo(p.cls).Ecm * 1e3;   // N/mm² → kN/m²
-  const sezione = (b, h) => ({ nome: `${b}×${h}`, A: b * h * 1e-4, I: b * h ** 3 / 12 * 1e-8, E: Ecm });
   for (const c of p.pilastri) {
     const f = filo(p, c.filo), sotto = pianoSotto(p, c.piano);
-    aste.push({ id: aste.length + 1, elemento: c.id, tipo: "pilastro", i: nodoDi(f, sotto.quota).id, j: nodoDi(f, piano(p, c.piano).quota).id, sez: sezione(c.b, c.h), g: GAMMA_CLS * c.b * c.h * 1e-4, q: 0 });
+    aste.push({ id: aste.length + 1, elemento: c.id, tipo: "pilastro", i: nodoDi(f, sotto.quota).id, j: nodoDi(f, piano(p, c.piano).quota).id, sez: sezioneElemento(p, c), g: sezioneElemento(p, c).peso, q: 0 });
   }
   const { carichi, note: noteSolai } = ripartizione(p);
   note.push(...noteSolai);
   for (const t of p.travi) {
-    const { A, B, z } = estremi(p, t), r = carichi.get(t.id), pp = GAMMA_CLS * t.sez.b * t.sez.h * 1e-4;
-    aste.push({ id: aste.length + 1, elemento: t.id, tipo: "trave", i: nodoDi(A, z).id, j: nodoDi(B, z).id, sez: sezione(t.sez.b, t.sez.h), g: pp + r.g, q: r.q,
-      conti: [`peso proprio: 25 × ${t.sez.b / 100} × ${t.sez.h / 100} = ${arrot(pp)} kN/m`, ...r.conti] });
+    const { A, B, z } = estremi(p, t), r = carichi.get(t.id), sez = sezioneElemento(p, t), pp = sez.peso;
+    aste.push({ id: aste.length + 1, elemento: t.id, tipo: "trave", i: nodoDi(A, z).id, j: nodoDi(B, z).id, sez, g: pp + r.g, q: r.q,
+      conti: [`peso proprio (${MATERIALI[sez.materiale]}): ${sez.contoPeso}`, ...r.conti] });
   }
   // nodi di piano senza pilastro sotto né sopra: la trave appoggia su un'altra trave
   for (const n of nodi) {
     const conAste = aste.filter((a) => a.i === n.id || a.j === n.id);
     if (!conAste.some((a) => a.tipo === "pilastro") && n.vincolo === "libero") note.push({ testo: `Il nodo sul filo ${n.filo} a quota ${n.z} m non ha pilastri: la trave appoggia su un'altra trave o è a sbalzo.`, elementi: conAste.map((a) => a.elemento) });
+  }
+  for (const n of nodi) {
+    const mats = new Set(aste.filter((a) => a.i === n.id || a.j === n.id).map((a) => a.sez.materiale));
+    if (mats.size > 1) note.push({ testo: `Nodo ${n.id} sul filo ${n.filo} a quota ${n.z} m: si incontrano ${[...mats].map((m) => MATERIALI[m].toLowerCase()).join(" e ")}. Nel modello il nodo è un incastro perfetto: nella realtà va progettato il collegamento.`, elementi: aste.filter((a) => a.i === n.id || a.j === n.id).map((a) => a.elemento) });
   }
   if (!p.pilastri.length) note.push({ testo: "Non ci sono pilastri: la struttura non sta in piedi.", elementi: [] });
   return { nodi, aste, note };
@@ -191,13 +258,14 @@ export function scriptTelaio(p, { direzione, valore }) {
   if (!aste.length) errore(`Nessuna asta nel telaio ${coord} = ${valore} m.`);
   const pt = (n) => `(${arrot(n[direzione])}, ${arrot(n.z)})`;
   const sezioni = [...new Map(aste.map((a) => [a.sez.nome, a.sez])).values()];
-  const nomeSez = (s) => "s_" + s.nome.replace("×", "x");
+  const nomeSez = (s) => "s_" + s.nome.replace(/[^A-Za-z0-9]+/g, "_").replace(/_$/, "");
   const righe = [
     "from travemaestra import Modello, Sezione", "",
-    `# ${p.titolo}: telaio ${coord} = ${valore} m. Calcestruzzo ${p.cls}, E = Ecm (NTC 2018 [11.2.5]).`,
+    `# ${p.titolo}: telaio ${coord} = ${valore} m. Materiali: ${[...new Set(aste.map((a) => MATERIALI[a.sez.materiale]))].join(", ")}.`,
+    "# E: calcestruzzo Ecm (NTC 2018 [11.2.5]); acciaio 210 000 N/mm²; legno E0,mean della classe.",
     "# Carichi: G = peso proprio + solai, Q = variabili dei solai, ripartiti per metà luce dei travetti.",
     `m = Modello(${JSON.stringify(`${p.titolo} · telaio ${coord} = ${valore} m`)})`,
-    ...sezioni.map((s) => `${nomeSez(s)} = Sezione(${JSON.stringify(s.nome + " cm")}, ${arrot(s.A)}, ${s.I.toExponential(6)}, ${Math.round(s.E)})`), "",
+    ...sezioni.map((s) => `${nomeSez(s)} = Sezione(${JSON.stringify(s.nome)}, ${arrot(s.A)}, ${s.I.toExponential(6)}, ${Math.round(s.E)})`), "",
   ];
   for (const a of aste) {
     righe.push(`${a.elemento.toLowerCase()} = m.asta(${pt(nodo(a.i))}, ${pt(nodo(a.j))}, ${nomeSez(a.sez)}, nome=${JSON.stringify(a.elemento)})`);

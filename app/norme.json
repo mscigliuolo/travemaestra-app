@@ -1,0 +1,40 @@
+{
+  "aggiornato": "2026-12-24",
+  "versioneProgramma": "0.3.0",
+  "indirizzo": "https://mscigliuolo.github.io/travemaestra-app/app/norme.json",
+  "norme": [
+    {
+      "id": "ntc2018",
+      "nome": "NTC 2018, D.M. 17 gennaio 2018, con la Circolare n. 7 del 21 gennaio 2019",
+      "paese": "Italia",
+      "stato": "in vigore",
+      "versione": "2018",
+      "controllata": "2026-11-02",
+      "nota": "Revisione in corso: al 2 novembre 2026 non risultava pubblicato un testo sostitutivo.",
+      "fonte": "https://www.gazzettaufficiale.it/eli/id/2018/2/20/18A00716/sg",
+      "nelProgramma": "Materiali, legno, combinazioni SLU, vita nominale e classe d'uso"
+    },
+    {
+      "id": "ec-1",
+      "nome": "Eurocodici, prima generazione (EN 1990-1999)",
+      "paese": "Europa",
+      "stato": "in vigore fino al ritiro, previsto entro il 30 marzo 2028",
+      "versione": "1",
+      "controllata": "2026-11-02",
+      "nota": "Usati nel programma solo come documenti di comprovata validità (NTC Cap. 12).",
+      "fonte": "https://eurocodes.jrc.ec.europa.eu/faq",
+      "nelProgramma": "Confronti nella Libreria; moduli dedicati in arrivo"
+    },
+    {
+      "id": "ec-2",
+      "nome": "Eurocodici, seconda generazione",
+      "paese": "Europa",
+      "stato": "in pubblicazione",
+      "versione": "2",
+      "controllata": "2026-11-02",
+      "nota": "Sostituiranno la prima generazione.",
+      "fonte": "https://eurocodes.jrc.ec.europa.eu/faq",
+      "nelProgramma": "Non ancora"
+    }
+  ]
+}
