@@ -1,5 +1,5 @@
 // deno run strumenti/prova_progetto.ts — progetto per piani e modello generato
-import { caricoTotale, controlloPiedi, calcoliTelai, combinazioniInviluppo, firmaCalcoli, inviluppo, pesiPilastri, sezioneElemento, periodoRiferimento, aggiungiPiano, copiaPiano, edificioTipo, modelloCalcolo, nuovoProgetto, pilastro, ripartizione, scriptTelaio, solaio, telai, trave, aggiungiFilo } from "../app/progetto.js";
+import { caricoTotale, coefficientiInviluppo, controlloPiedi, calcoliTelai, firmaCalcoli, inviluppo, leggiInviluppo, pesiPilastri, sezioneElemento, periodoRiferimento, aggiungiPiano, copiaPiano, edificioTipo, modelloCalcolo, nuovoProgetto, pilastro, ripartizione, scriptTelaio, solaio, telai, trave, aggiungiFilo } from "../app/progetto.js";
 const ok = (v: unknown, m: string) => { if (!v) throw new Error(m); };
 const circa = (a: number, b: number) => Math.abs(a - b) < 1e-9;
 const sbaglia = (f: () => unknown, testo: string) => { try { f(); } catch (e) { ok((e as Error).message.includes(testo), (e as Error).message); return; } throw new Error("doveva fallire: " + testo); };
@@ -47,49 +47,62 @@ const sm = scriptTelaio(pm, { direzione: "x", valore: 0 });
 ok(sm.includes("s_IPE_330") && sm.includes("s_30_30_c_a"), "script misto\n" + sm.slice(0, 600));
 sbaglia(() => trave(pm, "F1", "F3", pm.piani[1].id, { materiale: "acciaio", profilo: "IPE 999" }), "non in archivio");
 
-// --- combinazioni dell'inviluppo, firma e inviluppo delle sollecitazioni ---
+// --- inviluppo per sovrapposizione: script, firma, combinazione delle sezioni, controllo globale ---
 // NTC 2018 Tab. 2.6.I colonna A1: G sfavorevole 1,3, favorevole 1,0; Q sfavorevole 1,5, favorevole 0.
-const ci = combinazioniInviluppo(p);
-ok(ci.length === 3 && ci[1].combinazione.Q === 0 && ci[2].combinazione.G === 1 && ci[0].combinazione.G === 1.3, "combinazioni");
-const calc = calcoliTelai(p);
-ok(calc.length === 5 * 3 && calc[1].script.includes('r = m.calcola({"G": 1.3})') && calc[2].script.includes('{"G": 1, "Q": 1.5}'), "script delle combinazioni\n" + calc[1].script.slice(-120));
-ok(scriptTelaio(p, telai(p)[0]) === scriptTelaio(p, telai(p)[0], { combinazione: p.combinazione }) && s.includes('"G": 1.3, "Q": 1.5'), "combinazione del progetto come prima");
-// la firma cambia con i carichi e non con le sollecitazioni scritte a mano
+const ci = coefficientiInviluppo(p);
+ok(ci.G[0] === 1.3 && ci.G[1] === 1 && ci.Q === 1.5, "coefficienti");
+const calc = calcoliTelai(p), sc = calc[0].script;
+ok(calc.length === 5 && sc.includes('caso="Q_T') && !sc.includes('caso="Q")') && sc.includes('casi = ["G","Q_T') && sc.includes('print("INVILUPPO "'), "script dell'inviluppo\n" + sc.slice(-900));
+ok(/r = m\.calcola\(\{"G": 1\.3, "Q_T\d+": 1\.5/.test(sc) && sc.includes("for k in range(51)"), "combinazione per il disegno\n" + sc.slice(-200));
+ok(s.includes('r = m.calcola({"G": 1.3, "Q": 1.5})') && s.includes('caso="Q")'), "lo script per la pagina Calcolo resta con un solo caso Q");
+// la firma cambia con i carichi e con i coefficienti, non con le sollecitazioni scritte a mano
 const f0 = firmaCalcoli(p), pq = structuredClone(p); pq.solai[0].q = 3;
 const ps = structuredClone(p); ps.travi[0].soll = { MEd: 10 };
-ok(f0 !== firmaCalcoli(pq) && f0 === firmaCalcoli(ps) && /^[0-9a-f]{8}$/.test(f0), "firma");
-// inviluppo su dati finti nel formato di esporta.py: estremi = { N|V|M: [[x, minimo], [x, massimo]] }
-const asta = (nome: string, N: number[], V: number[], M: number[]) => ({ nome, estremi: { N: [[0, N[0]], [1, N[1]]], V: [[0, V[0]], [1, V[1]]], M: [[0, M[0]], [1, M[1]]] } });
-const G13 = { G: 1.3, Q: 1.5 }, G13s = { G: 1.3, Q: 0 };
-const inv = inviluppo([
-  { telaio: "Telaio y = 0", combinazione: "SLU 1", coeff: G13, dati: { calcolato: true, aste: [asta("T1", [-2, 1], [-80, 75], [-90, 60]), asta("C1", [-300, -250], [-10, 12], [-20, 25])] } },
-  { telaio: "Telaio y = 0", combinazione: "SLU 2", coeff: G13s, dati: { calcolato: true, aste: [asta("T1", [-1, 3], [-50, 40], [-55, 70]), asta("C1", [-200, -150], [-5, 6], [-30, 8])] } },
-  { telaio: "Telaio x = 0", combinazione: "SLU 1", coeff: G13, dati: { calcolato: true, aste: [asta("C1", [-320, -260], [-3, 2], [-4, 5])] } },
-], { pesi: { C1: { piede: 10, testa: 4 } } });
-// T1: M+ = max(60, 70) = 70 (SLU 2); M− = max(90, 55) = 90 (SLU 1); V = max(80, 75, 50, 40) = 80; N compr. 2, traz. 3
-ok(inv.T1.Mpos === 70 && inv.T1.da.Mpos.endsWith("SLU 2") && inv.T1.Mneg === 90 && inv.T1.VEd === 80 && inv.T1.NEd === 2 && inv.T1.Nt === 3, "inviluppo trave " + JSON.stringify(inv.T1));
-// C1 in due telai. SLU 1: N al piede = −300 − 320 = −620, peso proprio 10 kN contato due volte → + 1,3·10 = −607 → NEd = 607.
-// SLU 2 (solo nel telaio y = 0 in questi dati finti): 200. In testa −250 − 260 + 1,3·4 = −504,8 < 0: mai in trazione.
-// Momenti per piano: y = 0 → max(20, 25, 30, 8) = 30; x = 0 → 5. Mneg = 30 (y = 0, SLU 2).
-ok(circa(inv.C1.NEd, 607) && inv.C1.da.NEd === "Telaio y = 0 + Telaio x = 0 · SLU 1" && inv.C1.Nt === 0, "N del pilastro " + JSON.stringify(inv.C1));
-ok(inv.C1.Mneg === 30 && inv.C1.piani["Telaio y = 0"].M === 30 && inv.C1.piani["Telaio x = 0"].M === 5 && inv.C1.telai.length === 2, "momenti del pilastro");
+const pc = structuredClone(p); pc.combinazione.G = 1.35;
+ok(f0 !== firmaCalcoli(pq) && f0 !== firmaCalcoli(pc) && f0 === firmaCalcoli(ps) && /^[0-9a-f]{8}$/.test(f0), "firma");
+ok(leggiInviluppo('prova\nINVILUPPO {"casi": {"G": {}}}\n').casi.G !== undefined, "lettura della riga dell'inviluppo");
+sbaglia(() => leggiInviluppo("niente"), "non ha restituito");
+// Dati finti, 3 sezioni della trave T1 (x = 0; 2,5; 5 m) e 2 del pilastro C1 (piede, testa); punti [x, N, V, M].
+const pts = (xs: number[], N: number[], V: number[], M: number[]) => xs.map((x, i) => [x, N[i], V[i], M[i]]);
+const X = [0, 2.5, 5], zero = [0, 0, 0];
+const A = { telaio: "A", valori: { casi: {
+  G: { T1: pts(X, zero, [50, 0, -50], [-40, 30, -40]), C1: pts([0, 3], [-100, -90], [0, 0], [5, -5]) },
+  Q_T1: { T1: pts(X, zero, [12, 0, -12], [-10, 12, -10]), C1: pts([0, 3], [-20, -20], [0, 0], [0, 0]) },
+  Q_T2: { T1: pts(X, zero, [-1, -1, -1], [3, -2, -6]), C1: pts([0, 3], [2, 2], [0, 0], [0, 0]) } } } };
+const B = { telaio: "B", valori: { casi: { G: { C1: pts([0, 3], [-80, -72], [0, 0], [0, 0]) }, Q_T3: { C1: pts([0, 3], [-15, -15], [0, 0], [0, 0]) } } } };
+const inv = inviluppo([A, B], { coeff: ci, pesi: { C1: { piede: 10, testa: 3 } } });
+// Mpos: x = 2,5, 1,3·30 + 1,5·12 = 57 (T2 darebbe −2: scaricata). Mneg_i: x = 0, 1,3·40 + 1,5·10 = 67 (T2 darebbe +3: scaricata).
+// Mneg_j: x = 5, 1,3·40 + 1,5·(10 + 6) = 76, con T1 e T2 caricate. VEd: x = 5, 1,3·50 + 1,5·(12 + 1) = 84,5.
+const t = inv.T1;
+ok(circa(t.Mpos, 57) && t.x.Mpos === 2.5 && t.da.Mpos.endsWith("γG = 1,3, variabili su T1"), "M+ " + JSON.stringify(t));
+ok(circa(t.Mneg_i, 67) && t.da.Mneg_i.endsWith("variabili su T1") && circa(t.Mneg_j, 76) && t.da.Mneg_j.endsWith("variabili su T1, T2") && circa(t.Mneg, 76), "M− " + JSON.stringify(t.da));
+ok(circa(t.VEd, 84.5) && t.x.VEd === 5, "taglio " + t.VEd);
+// C1 in due telai. γG = 1,3: A 1,3·100 + 1,5·20 = 160 (T2 tira: scaricata); B 1,3·80 + 1,5·15 = 126,5; somma 286,5 − 1,3·10 = 273,5.
+// γG = 1,0: 130 + 102,5 − 10 = 222,5. In testa: 1,0·(−90) + 1,5·2 − 72 + 3 = −156 < 0: mai in trazione.
+ok(circa(inv.C1.NEd, 273.5) && inv.C1.da.NEd === "A + B: γG = 1,3, variabili su T1, T3" && inv.C1.Nt === 0, "N del pilastro " + JSON.stringify(inv.C1));
+ok(circa(inv.C1.piani.A.M, 6.5) && inv.C1.piani.B.M === 0 && inv.C1.telai.join() === "A,B", "momenti del pilastro per piano");
 // Pesi dei pilastri dell'edificio tipo, 30×30: piano terra h = 3,2 m → 25·0,09·3,2 = 7,2 kN; sopra h = 3 m → 6,75 kN.
 // Pilastro del piano terra: al piede 7,2 + 6,75 = 13,95, in testa 6,75. Pilastro di sopra: al piede 6,75, in testa 0.
 const pp = pesiPilastri(p), c1 = p.pilastri.find((c) => c.piano === p.piani[1].id)!;
 const c2 = p.pilastri.find((c) => c.piano === p.piani[2].id && c.filo === c1.filo)!;
 ok(circa(pp[c1.id].piede, 13.95) && circa(pp[c1.id].testa, 6.75) && circa(pp[c2.id].piede, 6.75) && pp[c2.id].testa === 0, "pesi dei pilastri " + JSON.stringify(pp[c1.id]));
-// Trazione con correzione in testa: N max −1 e +2 in due telai, peso sopra 5 kN, γG 1 → −1 + 2 + 5 = 6 kN di trazione
-const nt = inviluppo([{ telaio: "A", combinazione: "SLU 3", coeff: { G: 1, Q: 1.5 }, dati: { calcolato: true, aste: [asta("C9", [-8, -1], [0, 0], [0, 0])] } },
-  { telaio: "B", combinazione: "SLU 3", coeff: { G: 1, Q: 1.5 }, dati: { calcolato: true, aste: [asta("C9", [-3, 2], [0, 0], [0, 0])] } }], { pesi: { C9: { piede: 7, testa: 5 } } });
-ok(circa(nt.C9.Nt, 6) && circa(nt.C9.NEd, 4), "trazione " + JSON.stringify(nt.C9));   // al piede: −8 − 3 + 7 = −4
-sbaglia(() => inviluppo([{ telaio: "T", combinazione: "SLU 1", dati: { calcolato: false, aste: [] } }]), "non ha calcolato");
-// Carico totale di un portale: 2 pilastri 30×30 alti 3 m e una trave 30×50 lunga 5 m, senza solai.
-// G = 2·25·0,09·3 + 25·0,15·5 = 13,5 + 18,75 = 32,25 kN → 1,3·32,25 = 41,925 kN.
+// Portale: 2 pilastri 30×30 alti 3 m e una trave 30×50 lunga 5 m, senza solai.
+// G = 2·25·0,09·3 + 25·0,15·5 = 13,5 + 18,75 = 32,25 kN → 1,3·32,25 = 41,925 kN; Q = 0.
 const port = nuovoProgetto(); aggiungiPiano(port, "P1", 3); aggiungiFilo(port, 0, 0); aggiungiFilo(port, 5, 0);
 pilastro(port, port.fili[0].id, port.piani[1].id); pilastro(port, port.fili[1].id, port.piani[1].id);
 trave(port, port.fili[0].id, port.fili[1].id, port.piani[1].id);
 ok(circa(caricoTotale(port), 41.925) && circa(caricoTotale(port, { G: 1, Q: 0 }), 32.25), "carico totale " + caricoTotale(port));
-// Controllo globale con dati finti: i due pilastri portano 20 e 21,925 kN al piede → torna; con 20 e 20 no.
-const idc = port.pilastri.map((c) => c.id), finti = (n1: number, n2: number) => [{ telaio: "y = 0", combinazione: "SLU 1", coeff: port.combinazione, dati: { calcolato: true, aste: [asta(idc[0], [-n1, -n1 + 4], [0, 0], [0, 0]), asta(idc[1], [-n2, -n2 + 4], [0, 0], [0, 0])] } }];
-ok(controlloPiedi(port, finti(20, 21.925), port.combinazione).ok && !controlloPiedi(port, finti(20, 20), port.combinazione).ok, "controllo globale");
+// Controllo globale con dati finti (caso G da solo): 16 + 16,25 = 32,25 al piede → torna; 16 + 16 no.
+const idc = port.pilastri.map((c) => c.id);
+const finti = (n1: number, n2: number) => [{ telaio: "y = 0", valori: { casi: { G: { [idc[0]]: pts([0, 3], [-n1, -n1 + 6.75], [0, 0], [0, 0]), [idc[1]]: pts([0, 3], [-n2, -n2 + 6.75], [0, 0], [0, 0]) } } } }];
+ok(controlloPiedi(port, finti(16, 16.25)).ok && !controlloPiedi(port, finti(16, 16)).ok, "controllo globale");
+// Lo stesso portale visto da due telai (come un pilastro d'angolo, in x e in y): il peso proprio 6,75 kN di ogni pilastro
+// compare in entrambi. Telaio 1: 16 + 16,25; telaio 2 (solo pesi propri): 6,75 + 6,75. Somma 45,75 − 2·6,75 = 32,25 → torna.
+const doppio = [...finti(16, 16.25), { telaio: "x", valori: { casi: { G: { [idc[0]]: pts([0, 3], [-6.75, 0], [0, 0], [0, 0]), [idc[1]]: pts([0, 3], [-6.75, 0], [0, 0], [0, 0]) } } } }];
+ok(controlloPiedi(port, doppio).ok && circa(controlloPiedi(port, doppio).somma.G, 32.25), "controllo globale con due telai " + JSON.stringify(controlloPiedi(port, doppio).somma));
+// Vertice della parabola, caso G da solo con tre sezioni x = 0; 1,5; 3 m e M = 0; 33,75; 30 kNm.
+// La parabola per i tre punti è M = 35x − 8,3333x² (da 2,25α + 1,5β = 33,75 e 9α + 3β = 30): vertice x = 35/16,667 = 2,1 m,
+// M = 35·2,1 − 8,3333·4,41 = 36,75 kNm (il punto più alto della griglia dà solo 33,75). Con γG = 1,3: 47,775 kNm.
+const par = inviluppo([{ telaio: "P", valori: { casi: { G: { T7: pts([0, 1.5, 3], [0, 0, 0], [0, 0, 0], [0, 33.75, 30]) } } } }], { coeff: ci });
+ok(circa(par.T7.Mpos, 47.775) && circa(par.T7.x.Mpos, 2.1) && par.T7.da.Mpos === "P, x = 2,10 m: γG = 1,3, variabili assenti", "vertice " + JSON.stringify(par.T7));
 console.log("progetto per piani: tutto a posto");

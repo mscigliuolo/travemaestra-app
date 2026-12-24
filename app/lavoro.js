@@ -119,7 +119,7 @@ const SCHEDE = {
   Verifiche: [["Elementi", [
     C("Telai", "telai", "Calcolo dei telai piani con diagrammi e grafici.", () => vista(stato.attiva, "verifiche")),
     C("Travi c.a.", "verifica", "Flessione e taglio delle travi in c.a. (NTC 2018 §4.1): ferri e staffe proposti, sfruttamento e passi.", () => { stato.verifica = "ca"; vista(stato.attiva, "elementi"); }),
-    C("Calcola telai", "calcola", "Calcola tutti i telai piani con tre combinazioni SLU e porta l'inviluppo delle sollecitazioni nelle verifiche.", () => { if (!stato.finestre.includes("elementi")) vista(stato.attiva, "elementi"); calcolaTelai(); }),
+    C("Calcola telai", "calcola", "Calcola tutti i telai piani caso per caso e porta nelle verifiche l'inviluppo SLU, con i variabili a scacchiera.", () => { if (!stato.finestre.includes("elementi")) vista(stato.attiva, "elementi"); calcolaTelai(); }),
     C("Aste acciaio", "sezioni", "Classe, resistenza e instabilità dei profili in acciaio (NTC 2018 §4.2), con i passi.", () => { stato.verifica = "acciaio"; vista(stato.attiva, "elementi"); }),
     C("Travi legno", "legno", "La verifica di una trave in legno è nella Libreria.", () => { location.href = "libreria.html#legno"; }),
   ]]],
@@ -336,7 +336,10 @@ function sollecitazioni(p, e, valido = calcoloValido(p)) {
   if (!c && !["MEd", "VEd", "NEd"].some(mano)) return null;
   return {
     mano: a, calc: c,
-    MEd: mano("MEd") ? [{ M: a.MEd, lato: "a mano", da: "scritto a mano" }] : c ? [{ M: c.Mpos, lato: "fibre inferiori tese", da: c.da.Mpos }, { M: c.Mneg, lato: "fibre superiori tese", da: c.da.Mneg }].filter((x) => x.M > 1e-9) : [],
+    MEd: mano("MEd") ? [{ M: a.MEd, lato: "a mano", da: "scritto a mano" }] : c ? [
+      { M: c.Mpos, lato: "campata, fibre inferiori tese", da: c.da.Mpos },
+      { M: c.Mneg_i, lato: "appoggio iniziale, fibre superiori tese", da: c.da.Mneg_i },
+      { M: c.Mneg_j, lato: "appoggio finale, fibre superiori tese", da: c.da.Mneg_j }].filter((x) => x.M > 1e-9) : [],
     VEd: mano("VEd") ? a.VEd : c?.VEd ?? 0,
     NEd: mano("NEd") ? a.NEd : c ? (c.NEd > 1e-9 ? c.NEd : -c.Nt) : 0,
     L0: a.L0, fonte: c && !["MEd", "VEd", "NEd"].every(mano) ? `inviluppo del calcolo (${c.telai.join(", ")})` : "scritte a mano",
@@ -349,12 +352,13 @@ function verificaElemento(p, e, valido) {
   const avvisiCalc = [];
   if (s.calc && trave && !s.mano.NEd) avvisiCalc.push("Lo sforzo normale delle travi dal calcolo non entra nel taglio (σcp = 0): a favore di sicurezza se è di compressione.");
   if (s.calc && !trave) avvisiCalc.push(`Pilastro in ${s.calc.telai.length} telai piani: N è la somma dei telai; i momenti sono per piano (${Object.entries(s.calc.piani).map(([t, v]) => `${t}: ${fmt(v.M)} kNm`).join("; ")}). La flessione deviata non è ancora trattata: qui il momento maggiore è applicato attorno all'asse forte, e non è a favore di sicurezza se agisce attorno all'asse debole.`);
-  if (s.calc) avvisiCalc.push("Inviluppo di tre combinazioni con un unico caso di variabili per tutto l'edificio: la disposizione a scacchiera non è ancora considerata.");
+  if (s.calc) avvisiCalc.push("Inviluppo per sovrapposizione degli effetti: in ogni sezione il variabile di ogni trave entra solo se peggiora l'effetto (disposizione a scacchiera), con γG sfavorevole o 1,0 (Tab. 2.6.I). Il variabile di un solaio è trattato trave per trave.");
   if (mat === "ca" && trave) {
     const sz = P.sezioneElemento(p, e), casi = s.MEd.length ? s.MEd : [{ M: 0, lato: "", da: "" }];
     const r = casi.map((m) => ({ m, r: traveCA({ b: sz.b * 10, h: sz.h * 10, MEd: m.M, VEd: s.VEd, NEd: trave && s.calc && !s.mano.NEd ? 0 : s.NEd, cls: p.cls, acc: p.acciaio }) }));
     const ps = r[0].r.progettoStaffe?.scelta, st = r[0].r.staffe;
-    const ferri = r.map(({ m, r: x }) => `${x.barre.n} φ${x.barre.phi}${m.lato && m.lato !== "a mano" ? (m.lato.includes("inferiori") ? " inf." : " sup.") : " tesi"}`).join(" · ");
+    const sigla = (l) => l.startsWith("campata") ? " inf." : l.startsWith("appoggio iniziale") ? " sup. i" : l.startsWith("appoggio finale") ? " sup. j" : " tesi";
+    const ferri = r.map(({ m, r: x }) => `${x.barre.n} φ${x.barre.phi}${sigla(m.lato)}`).join(" · ");
     return {
       riassunto: `${ferri}${ps ? `; staffe φ${ps.phi}/${ps.s}` : ""}`, sfruttamento: Math.max(...r.map((x) => x.r.sfruttamento)), fonte: s.fonte,
       dettaglio: r.map(({ m, r: x }) => `MEd ${fmt(m.M)} kNm${m.lato ? ` (${m.lato}${m.da && m.da !== "scritto a mano" ? `, da ${m.da}` : ""})` : ""} → MRd ${fmt(x.flessione.MRd)} kNm`).join("; ") + (st ? `; VEd ${fmt(s.VEd)} kN → VRd ${fmt(st.VRd)} kN` : ""),
@@ -396,27 +400,28 @@ function motore() {
 const eseguiScript = (w, script) => new Promise((ok) => { w.onmessage = ({ data }) => { if (data.tipo === "esito") ok(data.esito); }; w.postMessage(script); });
 async function calcolaTelai() {
   if (stato.calcolo) return eco("Il calcolo è già in corso.");
-  const p = stato.p, calc = P.calcoliTelai(p), firma = P.firmaCalcoli(p), pesi = P.pesiPilastri(p);
+  const p = stato.p, calc = P.calcoliTelai(p), firma = P.firmaCalcoli(p), pesi = P.pesiPilastri(p), coeff = P.coefficientiInviluppo(p);
   if (!calc.length) return eco("Nessun telaio da calcolare: disegna almeno una trave su due pilastri.", true);
   stato.calcolo = "avvio del motore"; aggiorna();
   eco("Avvio del motore di calcolo… la prima volta può servire qualche secondo.");
   try {
     const w = await motore(), esiti = [];
     for (const [i, c] of calc.entries()) {
-      stato.calcolo = `${c.telaio}, ${c.combinazione} (${i + 1} di ${calc.length})`; aggiorna();
+      stato.calcolo = `${c.telaio} (${i + 1} di ${calc.length})`; aggiorna();
       const r = await eseguiScript(w, c.script);
-      if (!r.ok) throw new Error(`${c.telaio}, ${c.combinazione}: ${r.errore}`);
-      if (!(r.dati.equilibrio < 1e-6)) throw new Error(`${c.telaio}, ${c.combinazione}: equilibrio fra carichi e reazioni non verificato, risultati scartati.`);
-      esiti.push({ ...c, dati: r.dati });
+      if (!r.ok) throw new Error(`${c.telaio}: ${r.errore}`);
+      const valori = P.leggiInviluppo(r.testo), male = Object.entries(valori.equilibrio).filter(([, e]) => !(e < 1e-6));
+      if (male.length || !(r.dati.equilibrio < 1e-6)) throw new Error(`${c.telaio}: equilibrio fra carichi e reazioni non verificato (${male.map(([k]) => k).join(", ") || "combinazione"}), risultati scartati.`);
+      esiti.push({ telaio: c.telaio, valori, casi: Object.keys(valori.casi).length });
     }
-    const c1 = P.combinazioniInviluppo(p)[0], ctrl = P.controlloPiedi(p, esiti.filter((x) => x.combinazione === c1.nome), c1.combinazione);
-    if (!ctrl.ok) throw new Error(`Controllo globale non riuscito: al piede dei pilastri arrivano ${fmt(ctrl.somma)} kN ma i carichi sono ${fmt(ctrl.totale)} kN. Risultati scartati.`);
-    const inv = P.inviluppo(esiti, { pesi }), nTelai = new Set(calc.map((c) => c.telaio)).size;
+    const ctrl = P.controlloPiedi(p, esiti);
+    if (!ctrl.ok) throw new Error(`Controllo globale non riuscito: al piede dei pilastri arrivano G = ${fmt(ctrl.somma.G)} e Q = ${fmt(ctrl.somma.Q)} kN, i carichi sono G = ${fmt(ctrl.totale.G)} e Q = ${fmt(ctrl.totale.Q)} kN. Risultati scartati.`);
+    const inv = P.inviluppo(esiti, { coeff, pesi }), nCasi = esiti.reduce((s, e) => s + e.casi, 0);
     modifica((q) => {
       for (const e of [...q.travi, ...q.pilastri]) { if (inv[e.id]) e.sollCalc = inv[e.id]; else delete e.sollCalc; }
-      q.calcolo = { firma, data: new Date().toISOString(), telai: nTelai, combinazioni: P.combinazioniInviluppo(q).map((c) => `${c.nome}: ${c.descrizione}`) };
+      q.calcolo = { firma, data: new Date().toISOString(), telai: esiti.length, casi: nCasi, metodo: `γG = ${coeff.G.map((g) => fmt(g)).join(" o ")}, γQ = ${fmt(coeff.Q)} sulle travi che peggiorano l'effetto, ${coeff.parti + 1} sezioni per asta (${coeff.rif})` };
     });
-    eco(`Calcolati ${nTelai} telai × 3 combinazioni, equilibrio verificato in ognuno; al piede dei pilastri arrivano tutti i ${fmt(ctrl.totale)} kN dei carichi in ${c1.nome}. Sollecitazioni aggiornate nella vista Elementi.`);
+    eco(`Calcolati ${esiti.length} telai, ${nCasi} casi di carico uno per uno, equilibrio verificato in ognuno; al piede dei pilastri arrivano tutti i carichi (G = ${fmt(ctrl.totale.G)} kN, Q = ${fmt(ctrl.totale.Q)} kN). Sollecitazioni aggiornate nella vista Elementi.`);
   } catch (e) { eco(e.message, true); }
   finally { stato.calcolo = null; aggiorna(); }
 }
@@ -429,7 +434,7 @@ function vistaElementi() {
     : `<h2>Aste in acciaio</h2><p>Le sollecitazioni vengono dall'inviluppo del calcolo dei telai; quelle scritte a mano (NEd positivo = compressione) hanno la precedenza. Classe della sezione, resistenze e instabilità (NTC 2018 §4.2). Per i pilastri L0 è l'altezza di piano se non la scrivi.</p>`;
   const riga = crea("p", { className: "riga-calcolo" });
   riga.append(crea("button", { type: "button", className: "primario", textContent: stato.calcolo ? "Calcolo in corso…" : "Calcola i telai", disabled: !!stato.calcolo, onclick: calcolaTelai }), " ",
-    crea("span", { className: !p.calcolo ? "" : valido ? "sfr-ok" : "sfr-ko", textContent: stato.calcolo ? `Calcolo: ${stato.calcolo}` : !p.calcolo ? "Telai non ancora calcolati." : valido ? `Calcolo del ${new Date(p.calcolo.data).toLocaleString("it-IT")}: ${p.calcolo.telai} telai × ${p.calcolo.combinazioni.length} combinazioni (${p.calcolo.combinazioni.join("; ")}).` : "Il modello è cambiato dopo l'ultimo calcolo: i risultati sono superati e non si usano. Ricalcola i telai." }));
+    crea("span", { className: !p.calcolo ? "" : valido ? "sfr-ok" : "sfr-ko", textContent: stato.calcolo ? `Calcolo: ${stato.calcolo}` : !p.calcolo ? "Telai non ancora calcolati." : valido ? `Calcolo del ${new Date(p.calcolo.data).toLocaleString("it-IT")}: ${p.calcolo.telai} telai, ${p.calcolo.casi} casi di carico; inviluppo con ${p.calcolo.metodo}.` : "Il modello è cambiato dopo l'ultimo calcolo: i risultati sono superati e non si usano. Ricalcola i telai." }));
   box.append(riga);
   if (!ca) {
     const sc = crea("select", { onchange: () => modifica((q) => { q.carpenteria = sc.value; }) });
@@ -441,7 +446,7 @@ function vistaElementi() {
   const suggerito = (e, c) => {
     const x = valido ? e.sollCalc : null;
     if (!x) return "";
-    if (c === "MEd") return ca ? `+${fmt(x.Mpos, 1)} / −${fmt(x.Mneg, 1)}` : fmt(Math.max(x.Mpos, x.Mneg), 1);
+    if (c === "MEd") return ca ? `−${fmt(x.Mneg_i, 1)} / +${fmt(x.Mpos, 1)} / −${fmt(x.Mneg_j, 1)}` : fmt(Math.max(x.Mpos, x.Mneg), 1);
     if (c === "VEd") return fmt(x.VEd, 1);
     if (c === "NEd") return fmt(x.NEd > 1e-9 ? x.NEd : -x.Nt, 1);
     return "";
@@ -462,7 +467,7 @@ function vistaElementi() {
   }
   const t = crea("table", { className: "tabella-verifiche", innerHTML: `<thead><tr><th>Elemento</th><th>Sezione</th>${campi.map((c) => `<th>${c} [${unita[c]}]</th>`).join("")}<th>Esito</th><th>Sfruttamento</th></tr></thead>` });
   t.append(corpo); box.append(t);
-  box.append(crea("p", { className: "nota", textContent: "In grigio i valori del calcolo; per le travi M+ tende le fibre inferiori (campata), M− le superiori (appoggi). Un valore scritto a mano sostituisce quello del calcolo." }));
+  box.append(crea("p", { className: "nota", textContent: "In grigio i valori del calcolo; per le travi: appoggio iniziale (−, fibre superiori tese) / campata (+, inferiori tese) / appoggio finale (−). Un valore scritto a mano sostituisce quello del calcolo." }));
   const sel = elementi.find((e) => e.id === stato.sel);
   if (sel) { try { const v = verificaElemento(p, sel, valido); if (v) box.append(crea("div", { innerHTML: `<h2>Passi di ${esc(sel.id)}</h2><p>Sollecitazioni: ${esc(v.fonte)}. ${esc(v.dettaglio)}</p>${passiHtml(v)}` })); } catch { /* errore già in tabella */ } }
   else box.append(crea("p", { className: "nota", textContent: "Seleziona un elemento (clic sul nome) per vederne i passi di calcolo, anche nella finestra Studio." }));
