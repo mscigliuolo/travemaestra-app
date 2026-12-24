@@ -20,6 +20,10 @@ Programma didattico di calcolo strutturale: non mostra solo il risultato, ma com
 
 TraveMaestra è uno strumento di studio. Non sostituisce i software professionali né il giudizio di un tecnico abilitato, e i suoi risultati non vanno usati per progettare o verificare opere reali.
 
+## Privacy
+
+Nessun cookie e nessuna statistica di visita: i lavori restano nel browser. Dettagli in [Privacy e cookie](https://mscigliuolo.github.io/travemaestra-app/app/privacy.html).
+
 ## Commenti
 
 Segnala errori e idee nella sezione Issues di questo repository.

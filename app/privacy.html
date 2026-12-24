@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Privacy e cookie · TraveMaestra</title>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#1f282d">
+<link rel="stylesheet" href="stile.css">
+<script type="module" src="installa.js"></script>
+<style>main { display: block; max-width: 880px; margin: 0 auto; } main section { margin: 0 0 16px; } main table { width: 100%; } main th, main td { text-align: left; vertical-align: top; }</style>
+</head>
+<body>
+<header>
+  <h1>Privacy e cookie</h1>
+  <nav><a href="lavoro.html">Lavoro</a> <a href="./">Calcolo 2D</a> <a href="spazio.html">Spazio 3D</a> <a href="libreria.html">Libreria</a> <a href="unita.html">Unità</a></nav>
+</header>
+<main>
+<section>
+  <h2>In breve</h2>
+  <ul>
+    <li><strong>Nessun cookie</strong>, né tecnico né di profilazione o di tracciamento.</li>
+    <li><strong>Nessuna statistica di visita</strong>, nessuna pubblicità, nessun pulsante di social network.</li>
+    <li><strong>Nessun account</strong> e nessun modulo che raccolga dati personali.</li>
+    <li>I lavori restano <strong>nel tuo browser</strong>: i calcoli avvengono sul tuo computer e non vengono mandati a nessun server.</li>
+  </ul>
+  <p>Per questo il sito non mostra un banner dei cookie: non c'è niente per cui chiedere il consenso. Questa pagina spiega che cosa succede ai dati tecnici della connessione.</p>
+</section>
+
+<section>
+  <h2>Chi cura il sito</h2>
+  <p>TraveMaestra è un progetto didattico senza scopo di lucro, pubblicato su GitHub dall'account <a href="https://github.com/mscigliuolo">mscigliuolo</a>, che ne è il curatore e il titolare del trattamento per quanto lo riguarda. Per domande sulla privacy apri una segnalazione nella sezione <a href="https://github.com/mscigliuolo/travemaestra-app/issues">Issues</a> del repository.</p>
+  <p>Il curatore non riceve né conserva dati personali dei visitatori: non ha accesso ai registri dei server descritti sotto.</p>
+</section>
+
+<section>
+  <h2>Che cosa resta nel tuo browser</h2>
+  <p>Il programma usa la memoria locale del browser (<em>localStorage</em> e la cache del <em>service worker</em>) solo per funzionare. Sono strumenti tecnici, necessari al servizio che chiedi, per i quali non serve il consenso (art. 122 del Codice privacy, D.Lgs. 196/2003, e Linee guida del Garante sui cookie del 10 giugno 2021).</p>
+  <table>
+    <thead><tr><th>Nome</th><th>Che cosa contiene</th><th>Durata</th></tr></thead>
+    <tbody>
+      <tr><td><code>travemaestra-lavoro</code></td><td>il lavoro della pagina Lavoro (piani, fili, elementi)</td><td>finché non lo cancelli</td></tr>
+      <tr><td><code>spazio3d</code></td><td>il modello della pagina Spazio 3D</td><td>finché non lo cancelli</td></tr>
+      <tr><td><code>script</code></td><td>lo script di calcolo aperto nella pagina Calcolo 2D</td><td>finché non lo cancelli</td></tr>
+      <tr><td><code>travemaestra-norme</code></td><td>l'elenco delle norme e la data dell'ultimo controllo</td><td>finché non lo cancelli</td></tr>
+      <tr><td>cache <code>travemaestra-v1</code></td><td>copie delle pagine e delle librerie, per usare il programma senza rete</td><td>fino alla versione successiva o alla cancellazione</td></tr>
+    </tbody>
+  </table>
+  <p>Questi dati non lasciano il tuo computer. Per cancellarli usa le impostazioni del browser (cancella i dati del sito <code>mscigliuolo.github.io</code>), oppure il tasto qui sotto.</p>
+  <p><button type="button" id="cancella">Cancella i dati di TraveMaestra da questo browser</button> <span id="esito" role="status"></span></p>
+</section>
+
+<section>
+  <h2>Servizi esterni</h2>
+  <p>Per mostrarti le pagine il tuo browser si collega a due servizi. Come per qualsiasi sito, ricevono l'indirizzo IP e i dati tecnici della richiesta (browser, ora, pagina chiesta), che usano per consegnare i file e per la sicurezza.</p>
+  <ul>
+    <li><strong>GitHub Pages</strong> (GitHub, Inc.), che ospita il sito. <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">Informativa sulla privacy di GitHub</a>.</li>
+    <li><strong>jsDelivr</strong> (<code>cdn.jsdelivr.net</code>), da cui arrivano Pyodide, il motore Python che fa i calcoli, e Three.js per la vista 3D. <a href="https://www.jsdelivr.com/terms/privacy-policy-jsdelivr-net">Informativa sulla privacy di jsDelivr</a>.</li>
+  </ul>
+  <p>Questi soggetti trattano i dati come titolari autonomi e possono trovarsi fuori dall'Unione europea; il curatore del sito non riceve questi dati. I link a siti esterni (norme, Wikipedia e altri) si aprono solo se li segui tu.</p>
+  <p>Il programma installato o aperto dopo il primo avvio usa le copie in cache e si collega a questi servizi solo per gli aggiornamenti.</p>
+</section>
+
+<section>
+  <h2>Segnalazioni su GitHub</h2>
+  <p>Se lasci un commento o una segnalazione nella sezione Issues, lo fai con il tuo account GitHub e il testo è pubblico. Vale l'informativa di GitHub.</p>
+</section>
+
+<section>
+  <h2>I tuoi diritti</h2>
+  <p>Secondo il Regolamento (UE) 2016/679 (GDPR, artt. 15-22) puoi chiedere accesso, rettifica e cancellazione dei dati che ti riguardano, e reclamare al Garante per la protezione dei dati personali (<a href="https://www.garanteprivacy.it">garanteprivacy.it</a>). Per i dati che restano nel browser basta cancellarli come spiegato sopra; per quelli dei servizi esterni rivolgiti a loro.</p>
+</section>
+
+<section>
+  <h2>Modifiche</h2>
+  <p>Se il sito cambia (per esempio con statistiche di visita) questa pagina sarà aggiornata prima, e un eventuale consenso verrà chiesto. Ultimo aggiornamento: 24 dicembre 2026.</p>
+</section>
+</main>
+<script type="module">
+document.getElementById("cancella").onclick = async () => {
+  for (const k of ["travemaestra-lavoro", "spazio3d", "script", "travemaestra-norme"]) localStorage.removeItem(k);
+  if ("caches" in window) for (const n of await caches.keys()) if (n.startsWith("travemaestra")) await caches.delete(n);
+  document.getElementById("esito").textContent = "Fatto: i dati di TraveMaestra sono stati cancellati da questo browser.";
+};
+</script>
+</body>
+</html>
