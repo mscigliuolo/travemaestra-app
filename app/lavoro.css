@@ -112,3 +112,13 @@ body.lavoro section.finestra, body.lavoro .basso section { padding: 0; margin: 0
 #proprieta > .pannello-titolo { flex: 0 0 auto; padding: 3px 8px; }
 #installa { background: var(--ui-ambra, #f2b544); color: #1a1300; border: 0; border-radius: 4px; padding: 2px 10px; font-size: 12px; min-height: 0; }
 footer.stato a { color: var(--ui-tenue); }
+
+/* verifiche degli elementi */
+.tabella-verifiche input.numero-corto { width: 6em; }
+.tabella-verifiche tr.scelta td { background: color-mix(in srgb, var(--ui-ambra) 15%, transparent); }
+.tabella-verifiche button.collegamento { background: none; border: none; padding: 0; color: inherit; text-decoration: underline; cursor: pointer; font: inherit; }
+.sfr-ok { color: light-dark(#1b7a3a, #5fd08a); font-weight: 600; }
+.sfr-medio { color: var(--ui-ambra); font-weight: 600; }
+.sfr-ko { color: var(--ui-corallo); font-weight: 600; }
+.passi .fonte { color: var(--ui-tenue); font-size: 0.85em; white-space: nowrap; }
+ul.avvisi li { color: var(--ui-ambra); }

@@ -5,6 +5,8 @@ import { CLASSI_CLS } from "./materiali.js";
 import { CLASSI_LEGNO } from "./legno.js";
 import { NORME, norma, confrontaCombinazioni } from "./normative.js";
 import { icona } from "./icone.js";
+import { traveCA } from "./verifiche_ca.js";
+import { astaAcciaio, ACCIAI_CARPENTERIA, PROFILI as PROFILI_VERIFICA } from "./verifiche_acciaio.js";
 import { creaVista3D, COLORI } from "./lavoro3d.js";
 
 const $ = (id) => document.getElementById(id);
@@ -19,7 +21,7 @@ const crea = (tag, props = {}, ...figli) => { const e = Object.assign(document.c
 // --- stato ---
 const stato = {
   p: null, piano: null, sel: null, scheda: "Struttura", strumento: "seleziona", attesa: [], passato: [], futuro: [],
-  disciplina: "ca", lato: "layer", attiva: 0, finestre: ["pianta", "3d"],
+  disciplina: "ca", verifica: "ca", lato: "layer", attiva: 0, finestre: ["pianta", "3d"],
   layer: { pilastri: true, travi: true, solai: true, fili: true, aree: false },
 };
 const viste3d = new Map();   // indice finestra → vista 3D
@@ -116,8 +118,8 @@ const SCHEDE = {
   ]]],
   Verifiche: [["Elementi", [
     C("Telai", "telai", "Calcolo dei telai piani con diagrammi e grafici.", () => vista(stato.attiva, "verifiche")),
-    C("Travi c.a.", "verifica", "Verifiche a flessione e taglio: attività A.1-A.3.", PRESTO("Verifiche delle travi in c.a."), { prossimo: true }),
-    C("Aste acciaio", "sezioni", "Verifiche dei profili: attività PR.*.", PRESTO("Verifiche in acciaio"), { prossimo: true }),
+    C("Travi c.a.", "verifica", "Flessione e taglio delle travi in c.a. (NTC 2018 §4.1): ferri e staffe proposti, sfruttamento e passi.", () => { stato.verifica = "ca"; vista(stato.attiva, "elementi"); }),
+    C("Aste acciaio", "sezioni", "Classe, resistenza e instabilità dei profili in acciaio (NTC 2018 §4.2), con i passi.", () => { stato.verifica = "acciaio"; vista(stato.attiva, "elementi"); }),
     C("Travi legno", "legno", "La verifica di una trave in legno è nella Libreria.", () => { location.href = "libreria.html#legno"; }),
   ]]],
   Archivio: [["Archivi", [
@@ -207,7 +209,7 @@ function scrivi(testo) {
 }
 
 // --- finestre ---
-const VISTE = { pianta: "Pianta", "3d": "3D", modello: "Modello", verifiche: "Verifiche", studio: "Studio", norme: "Norme" };
+const VISTE = { pianta: "Pianta", "3d": "3D", modello: "Modello", verifiche: "Verifiche", elementi: "Elementi", studio: "Studio", norme: "Norme" };
 function chiudi3d() { for (const v of viste3d.values()) v.distruggi(); viste3d.clear(); }
 function vista(i, v) { if (stato.finestre[i] === "3d" && v !== "3d") { viste3d.get(i)?.distruggi(); viste3d.delete(i); } stato.finestre[i] = v; stato.attiva = i; aggiorna(); }
 function disegnaFinestre() {
@@ -228,7 +230,7 @@ function disegnaFinestre() {
       return;
     }
     try {
-      const contenuto = { pianta: vistaPianta, modello: vistaModello, verifiche: vistaVerifiche, studio: vistaStudio, norme: vistaNorme }[v]();
+      const contenuto = { pianta: vistaPianta, modello: vistaModello, verifiche: vistaVerifiche, elementi: vistaElementi, studio: vistaStudio, norme: vistaNorme }[v]();
       corpo.replaceChildren(contenuto);
     } catch (e) { corpo.replaceChildren(crea("p", { className: "testo-vista", textContent: e.message })); }
     piede.textContent = v === "pianta" ? `Pianta · ${pianoAttivo().nome}, quota ${fmt(pianoAttivo().quota)} m · strumento: ${stato.strumento}` : VISTE[v];
@@ -323,6 +325,75 @@ function vistaVerifiche() {
   if (!telai.length) box.append(crea("p", { textContent: "Nessun telaio: disegna almeno una trave su due pilastri." }));
   return box;
 }
+// --- verifiche degli elementi: sollecitazioni scritte a mano (MEd, VEd, NEd), in attesa di leggerle dal calcolo dei telai ---
+const CARPENTERIA = () => stato.p.carpenteria ?? "S275";
+/** Verifica di un elemento con le sue sollecitazioni; null se mancano o se il materiale non ha ancora verifiche. */
+function verificaElemento(p, e) {
+  const s = e.soll, mat = e.materiale ?? "ca";
+  if (!s || !(Math.abs(s.MEd ?? 0) + Math.abs(s.VEd ?? 0) + Math.abs(s.NEd ?? 0) > 0)) return null;
+  if (mat === "ca" && p.travi.includes(e)) {
+    const sz = P.sezioneElemento(p, e), r = traveCA({ b: sz.b * 10, h: sz.h * 10, MEd: s.MEd ?? 0, VEd: s.VEd ?? 0, NEd: s.NEd ?? 0, cls: p.cls, acc: p.acciaio });
+    const fl = r.flessione, st = r.staffe, ps = r.progettoStaffe?.scelta;
+    return {
+      riassunto: `${r.barre.n} φ${r.barre.phi} tesi + ${r.montaggio.n} φ${r.montaggio.phi}${ps ? `; staffe φ${ps.phi}/${ps.s}` : ""}`,
+      sfruttamento: r.sfruttamento, dettaglio: `MRd ${fmt(fl.MRd)} kNm${st ? `, VRd ${fmt(st.VRd)} kN` : ""}`,
+      gruppi: [["Progetto dei ferri tesi", r.progetto.passi], ["Verifica a flessione con i ferri scelti (d = " + fmt(r.d, 1) + " mm)", fl.passi], ["Taglio senza staffe", r.senzaStaffe.passi], ...(r.progettoStaffe ? [["Progetto delle staffe", r.progettoStaffe.passi], ["Verifica a taglio con le staffe", st.passi]] : [])],
+      avvisi: r.avvisi,
+    };
+  }
+  if (mat === "acciaio") {
+    const nome = e.profilo ?? "IPE 270";
+    if (!PROFILI_VERIFICA[nome]) throw new Error(`${nome}: geometria del profilo non ancora in archivio per le verifiche.`);
+    const L0 = s.L0 ?? (p.pilastri.includes(e) ? P.piano(p, e.piano).quota - (P.pianoSotto(p, e.piano)?.quota ?? 0) : 0);
+    const r = astaAcciaio({ profilo: nome, acciaio: CARPENTERIA(), NEd: s.NEd ?? 0, MEd: s.MEd ?? 0, VEd: s.VEd ?? 0, L0 });
+    return {
+      riassunto: `${nome} ${CARPENTERIA()}, classe ${r.sezione.classe}`, sfruttamento: r.sfruttamento,
+      dettaglio: `Mc,Rd ${fmt(r.sezione.Mc)} kNm, Vc,Rd ${fmt(r.sezione.Vc)} kN${r.instabilita ? `, Nb,Rd ${fmt(r.instabilita.Nb)} kN (L0 = ${fmt(L0)} m)` : ""}`,
+      gruppi: [["Resistenza della sezione", r.sezione.passi], ...(r.instabilita ? [["Instabilità dell'asta compressa", r.instabilita.passi.slice(4)]] : [])],
+      avvisi: r.avvisi,
+    };
+  }
+  return null;
+}
+const classeSfr = (u) => u > 1 ? "sfr-ko" : u > 0.8 ? "sfr-medio" : "sfr-ok";
+function passiHtml(v) {
+  return v.gruppi.map(([t, ps]) => `<h3>${esc(t)}</h3><ol class="passi">${ps.map((q) => `<li><strong>${esc(q.cosa)}</strong>: ${esc(q.formula)}${q.fonte ? ` <span class="fonte">${esc(q.fonte)}</span>` : ""}</li>`).join("")}</ol>`).join("")
+    + (v.avvisi.length ? `<ul class="avvisi">${v.avvisi.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : "");
+}
+function vistaElementi() {
+  const p = stato.p, ca = stato.verifica === "ca", box = crea("div", { className: "testo-vista" });
+  const elementi = ca ? p.travi.filter((e) => (e.materiale ?? "ca") === "ca") : [...p.travi, ...p.pilastri].filter((e) => e.materiale === "acciaio");
+  box.innerHTML = ca
+    ? `<h2>Travi in c.a.</h2><p>Scrivi per ogni trave le sollecitazioni di progetto allo SLU: il programma propone ferri tesi e staffe e li verifica (NTC 2018 §4.1.2.3, §4.1.6.1.1). Calcestruzzo ${esc(p.cls)}, acciaio ${esc(p.acciaio)}, copriferro 30 mm, staffe φ8, 2 φ12 di montaggio. Presto le sollecitazioni arriveranno dal calcolo dei telai.</p>`
+    : `<h2>Aste in acciaio</h2><p>Scrivi le sollecitazioni di progetto allo SLU (NEd positivo = compressione): classe della sezione, resistenze e instabilità (NTC 2018 §4.2). Per i pilastri L0 è l'altezza di piano se non la scrivi.</p>`;
+  if (!ca) {
+    const sc = crea("select", { onchange: () => modifica((q) => { q.carpenteria = sc.value; }) });
+    for (const k of Object.keys(ACCIAI_CARPENTERIA)) sc.add(new Option(k)); sc.value = CARPENTERIA();
+    box.append(crea("label", { textContent: "Acciaio da carpenteria (Tab. 4.2.I) " }, sc));
+  }
+  if (!elementi.length) { box.append(crea("p", { textContent: ca ? "Nessuna trave in c.a.: disegnane una con la disciplina Calcestruzzo." : "Nessun elemento in acciaio: passa alla disciplina Acciaio e disegna travi o pilastri." })); return box; }
+  const campi = ca ? ["MEd", "VEd", "NEd"] : ["NEd", "MEd", "VEd", "L0"], unita = { MEd: "kNm", VEd: "kN", NEd: "kN", L0: "m" };
+  const corpo = crea("tbody");
+  for (const e of elementi) {
+    let v = null, err = "";
+    try { v = verificaElemento(p, e); } catch (x) { err = x.message; }
+    const tr = crea("tr", { className: stato.sel === e.id ? "scelta" : "" });
+    tr.append(crea("td", {}, crea("button", { type: "button", className: "collegamento", textContent: e.id, onclick: () => seleziona(e.id) })), crea("td", { textContent: P.sezioneElemento(p, e).nome }));
+    for (const c of campi) {
+      const inp = crea("input", { type: "number", step: "any", value: e.soll?.[c] ?? "", title: `${c} [${unita[c]}]`, className: "numero-corto" });
+      inp.onchange = () => modifica((q) => { const x = elemento(q, e.id); x.soll = { ...(x.soll ?? {}), [c]: inp.value === "" ? undefined : numero(inp.value) }; });
+      tr.append(crea("td", {}, inp));
+    }
+    tr.append(crea("td", { textContent: err || (v ? v.riassunto : "—") }), crea("td", { className: v ? classeSfr(v.sfruttamento) : "", textContent: v ? `${fmt(100 * v.sfruttamento, 0)} %` : "" }));
+    corpo.append(tr);
+  }
+  const t = crea("table", { className: "tabella-verifiche", innerHTML: `<thead><tr><th>Elemento</th><th>Sezione</th>${campi.map((c) => `<th>${c} [${unita[c]}]</th>`).join("")}<th>Esito</th><th>Sfruttamento</th></tr></thead>` });
+  t.append(corpo); box.append(t);
+  const sel = elementi.find((e) => e.id === stato.sel);
+  if (sel) { try { const v = verificaElemento(p, sel); if (v) box.append(crea("div", { innerHTML: `<h2>Passi di ${esc(sel.id)}</h2><p>${esc(v.dettaglio)}</p>${passiHtml(v)}` })); } catch { /* errore già in tabella */ } }
+  else box.append(crea("p", { className: "nota", textContent: "Seleziona un elemento (clic sul nome) per vederne i passi di calcolo, anche nella finestra Studio." }));
+  return box;
+}
 function mandaAlCalcolo(direzione, valore) {
   try { localStorage.setItem("script", P.scriptTelaio(stato.p, { direzione, valore })); } catch { /* memoria non disponibile */ }
   location.href = "./";
@@ -338,6 +409,8 @@ function vistaStudio() {
   <p class="nota">Il carico del solaio arriva per metà luce dei travetti: schema di travetti semplicemente appoggiati.</p>`;
   else if (a?.tipo === "pilastro") html += `<p>Pilastro ${esc(a.sez.nome)}, ${esc(P.MATERIALI[a.sez.materiale].toLowerCase())}, peso proprio ${fmt(a.g, 3)} kN/m. Nel telaio piano lavora a pressoflessione: lo sforzo normale arriva dalle travi dei piani sopra.</p>`;
   else if (s) html += `<p>Solaio ${fmt(s.x1 - s.x0)} × ${fmt(s.y1 - s.y0)} m, travetti in direzione ${s.orditura}, luce ${fmt(s.orditura === "x" ? s.x1 - s.x0 : s.y1 - s.y0)} m. Carichi: g = ${fmt(s.g)} kN/m², q = ${fmt(s.q)} kN/m².</p>`;
+  const e = elemento(p, id);
+  if (e) { try { const v = verificaElemento(p, e); if (v) html += `<h2>Verifica di ${esc(id)}</h2><p>${esc(v.dettaglio)}; sfruttamento <span class="${classeSfr(v.sfruttamento)}">${fmt(100 * v.sfruttamento, 0)} %</span></p>${passiHtml(v)}`; } catch (x) { html += `<p>${esc(x.message)}</p>`; } }
   box.innerHTML = html;
   return box;
 }
