@@ -368,7 +368,7 @@ function verificaPilastroCA(p, e, valido) {
   const NEd = val("NEd", c?.NEd ?? 0), Nmin = mano("NEd") ? NEd : (c?.Nmin ?? NEd);
   const sz = P.sezioneElemento(p, e), L0 = mano("L0") ? a.L0 : altezzaPiano(p, e);
   const sol = { NEd, Nmin, Mx: val("Mx", pp.Mx), My: val("My", pp.My), Vx: val("Vx", pp.Vx), Vy: val("Vy", pp.Vy) };
-  const r = pilastroCA({ bx: sz.b * 10, by: sz.h * 10, ...sol, L0x: L0, cls: p.cls, acc: p.acciaio });
+  const r = pilastroCA({ bx: sz.b * 10, by: sz.h * 10, ...sol, L0x: L0, altezza: altezzaPiano(p, e), cls: p.cls, acc: p.acciaio });
   const avvisi = [...r.avvisi];
   if (!mano("L0")) avvisi.push(`Lunghezza libera di inflessione presa uguale all'altezza di piano, ${fmt(L0)} m (β = 1): va scelta in base ai vincoli d'estremità (§4.1.2.3.9.2).`);
   if (c) avvisi.push("Dal calcolo: N massimo e minimo con i momenti massimi dei due piani presi insieme, a favore di sicurezza. Ogni telaio piano porta i momenti del suo piano: x dai telai y = …, y dai telai x = ….");

@@ -5,6 +5,7 @@
 // Unità: mm, mm², N/mm²; momenti in kNm, forze in kN, lunghezze libere di inflessione in m. Prove in strumenti/prova_pilastri.ts.
 import { calcestruzzo, acciaio, areaBarra } from "./materiali.js";
 import { taglioStaffe } from "./verifiche_ca.js";
+import { secondoOrdine, viscosita } from "./secondo_ordine.js";
 
 const NTC = "NTC 2018";
 const f = (v, d = 2) => Number(v).toLocaleString("it-IT", { maximumFractionDigits: d });
@@ -81,6 +82,7 @@ function stratiDi(alta, nAlta, nLarga, cp, A1) {
  * Vx, Vy: tagli nei due piani [kN]. L0x, L0y: lunghezze libere di inflessione [m].
  */
 export function pilastroCA({ bx, by, NEd, Nmin = NEd, Mx = 0, My = 0, Vx = 0, Vy = 0, L0x, L0y = L0x, cls = "C25/30", acc = "B450C", c = 30, staffa = 8, dg = 20,
+  altezza = Math.max(L0x, L0y), phi, t0 = 30, umidita = 55,
   diametri = [12, 14, 16, 18, 20, 22, 24, 26, 28], maxBarreLato = 8 }) {
   positivi({ bx, by, L0x, L0y });
   const cl = calcestruzzo(cls), s = acciaio(acc), fcd = cl.fcd, fyd = s.fyd, Ac = bx * by, NRcd = Ac * fcd / 1000;
@@ -89,7 +91,18 @@ export function pilastroCA({ bx, by, NEd, Nmin = NEd, Mx = 0, My = 0, Vx = 0, Vy
   // eccentricità minima: e ≥ l0/200 e ≥ 20 mm, per ogni direzione con la sua l0
   const ex = Math.max(L0x * 1000 / 200, 20), ey = Math.max(L0y * 1000 / 200, 20);
   const casiN = [...new Set([NEd, Nmin])];
-  const momenti = (N) => ({ Mx: Math.max(Math.abs(Mx), N > 0 ? ex * N / 1000 : 0), My: Math.max(Math.abs(My), N > 0 ? ey * N / 1000 : 0) });
+  // snellezza [4.1.41]-[4.1.42]; oltre il limite (con il ν di ogni NEd) il momento si amplifica col secondo ordine (§4.1.2.3.9)
+  const lamX = L0x * 1000 / (bx / Math.sqrt(12)), lamY = L0y * 1000 / (by / Math.sqrt(12));
+  const h0 = 2 * Ac / (2 * (bx + by)), fi = phi ?? viscosita({ h0, t0, umidita });
+  const secondo = new Map();
+  for (const N of casiN) {
+    const nu = Math.max(0, N) / NRcd, limN = nu > 0 ? 25 / Math.sqrt(nu) : Infinity;
+    const M1x = Math.max(Math.abs(Mx), N > 0 ? ex * N / 1000 : 0), M1y = Math.max(Math.abs(My), N > 0 ? ey * N / 1000 : 0);
+    const sx = N > 0 && lamX > limN ? secondoOrdine({ b: by, h: bx, NEd: N, M1: M1x, l0: L0x, altezza, cls, phi: fi }) : null;
+    const sy = N > 0 && lamY > limN ? secondoOrdine({ b: bx, h: by, NEd: N, M1: M1y, l0: L0y, altezza, cls, phi: fi }) : null;
+    secondo.set(N, { limN, sx, sy, Mx: sx ? sx.M : M1x, My: sy ? sy.M : M1y });
+  }
+  const momenti = (N) => ({ Mx: secondo.get(N).Mx, My: secondo.get(N).My });
   const interferro = (phi) => Math.max(phi, dg + 5, 20);
   const prova = (phi, nx, ny) => {
     const cp = c + staffa + phi / 2, A1 = areaBarra(phi), n = 2 * nx + 2 * ny - 4, As = n * A1;
@@ -101,7 +114,7 @@ export function pilastroCA({ bx, by, NEd, Nmin = NEd, Mx = 0, My = 0, Vx = 0, Vy
       const m = momenti(N), rx = pressoflessione({ b: by, h: bx, strati: sx, NEd: N, cls, acc, MEd: m.Mx });
       const ry = pressoflessione({ b: bx, h: by, strati: sy, NEd: N, cls, acc, MEd: m.My });
       const nu = Math.max(0, N) / NRcd, alfa = alfaDeviata(nu);
-      const indice = rx.fuori || ry.fuori ? Infinity : (m.Mx / rx.MRd) ** alfa + (m.My / ry.MRd) ** alfa;
+      const indice = rx.fuori || ry.fuori || !isFinite(m.Mx) || !isFinite(m.My) ? Infinity : (m.Mx / rx.MRd) ** alfa + (m.My / ry.MRd) ** alfa;
       return { N, ...m, rx, ry, nu, alfa, indice };
     });
     return { phi, nx, ny, n, As, cp, passoX, passoY, sx, sy, verifiche, indice: Math.max(...verifiche.map((v) => v.indice)) };
@@ -132,8 +145,9 @@ export function pilastroCA({ bx, by, NEd, Nmin = NEd, Mx = 0, My = 0, Vx = 0, Vy
   const tx = taglio(Vx, by, bx), ty = taglio(Vy, bx, by);
   // snellezza di ogni direzione [4.1.41]-[4.1.42], con la compressione massima
   const nuMax = NEdc / NRcd, lim = nuMax > 0 ? 25 / Math.sqrt(nuMax) : Infinity;
-  const lamX = L0x * 1000 / (bx / Math.sqrt(12)), lamY = L0y * 1000 / (by / Math.sqrt(12));
-  if (lamX > lim || lamY > lim) avvisi.push(`Snellezza oltre il limite (λ = ${f(Math.max(lamX, lamY), 1)} > λlim = ${f(lim, 1)}): servono gli effetti del secondo ordine (§4.1.2.3.9.2), non ancora calcolati. La verifica qui sotto non basta.`);
+  const so = [...secondo.values()].flatMap((v) => [v.sx, v.sy]).filter(Boolean);
+  if (so.length) avvisi.push(`Pilastro snello: momenti amplificati con il secondo ordine (analisi pseudolineare, [4.1.44]), viscosità φ = ${f(fi, 2)}${phi == null ? ` dalla Tab. 11.2.VII (umidità ${umidita} %, carico a ${t0} giorni, h0 = ${f(h0, 0)} mm)` : ""}. Nei telai a nodi spostabili l0 può superare l'altezza: va scelta a mano.`);
+  if (so.some((x) => x.instabile)) avvisi.push("Sforzo normale oltre il carico critico NB: il pilastro va irrigidito (sezione più grande o l0 minore).");
   if (Math.abs(bx - by) > 1e-9) avvisi.push("Il modello dei telai usa per il pilastro la stessa inerzia in x e in y: per sezioni non quadrate le sollecitazioni sono approssimate.");
   const sfrTaglio = Math.max(tx?.sfruttamento ?? 0, ty?.sfruttamento ?? 0);
   const passi = [
@@ -145,17 +159,18 @@ export function pilastroCA({ bx, by, NEd, Nmin = NEd, Mx = 0, My = 0, Vx = 0, Vy
       passo(`NEd = ${f(v.N, 1)} kN: momenti di calcolo`, `MEx = ${f(v.Mx, 2)} kNm, MEy = ${f(v.My, 2)} kNm; MRx = ${f(v.rx.MRd, 2)} kNm, MRy = ${f(v.ry.MRd, 2)} kNm`, `${NTC} [4.1.18a]`),
       passo(`NEd = ${f(v.N, 1)} kN: pressoflessione deviata`, `ν = NEd/(Ac fcd) = ${f(v.nu, 3)} → α = ${f(v.alfa, 3)}; (${f(v.Mx, 2)}/${f(v.rx.MRd, 2)})^α + (${f(v.My, 2)}/${f(v.ry.MRd, 2)})^α = ${f(v.indice, 3)} ${v.indice <= 1 ? "≤" : ">"} 1`, `${NTC} [4.1.19]-[4.1.21]`),
     ]),
-    passo("Snellezza", `λx = l0/i = ${f(lamX, 1)}, λy = ${f(lamY, 1)}; λlim = 25/√ν = ${f(lim, 1)} → ${lamX > lim || lamY > lim ? "oltre il limite" : "effetti del secondo ordine trascurabili"}`, `${NTC} [4.1.41], [4.1.42]`),
+    passo("Snellezza", `λx = l0/i = ${f(lamX, 1)}, λy = ${f(lamY, 1)}; λlim = 25/√ν = ${f(lim, 1)} con NEd massimo → ${lamX > lim || lamY > lim ? "oltre il limite: secondo ordine (vedi sotto)" : "effetti del secondo ordine trascurabili"}`, `${NTC} [4.1.41], [4.1.42]`),
     passo("Staffe", `φ ≥ max(6; φmax/4) → φ${phiSt}; passo ≤ min(12 φmin; 250 mm) → ${sSt} mm`, `${NTC} §4.1.6.1.2`),
   ];
   return {
     barre: { n: armatura.n, phi: armatura.phi, nx: armatura.nx, ny: armatura.ny, As: armatura.As }, staffe: { phi: phiSt, s: sSt },
     strati: { x: armatura.sx, y: armatura.sy },
-    Asmin, Asmax, ex, ey, verifiche: armatura.verifiche, indice: armatura.indice, lamX, lamY, lim, taglioX: tx, taglioY: ty,
+    Asmin, Asmax, ex, ey, verifiche: armatura.verifiche, indice: armatura.indice, lamX, lamY, lim, phi: fi, secondo, taglioX: tx, taglioY: ty,
     sfruttamento: Math.max(armatura.indice, sfrTaglio), regge: !!scelta, passi, avvisi,
     gruppi: [["Armature e pressoflessione deviata", passi],
       ...armatura.verifiche.map((v) => [`Pressoflessione retta in x, NEd = ${f(v.N, 1)} kN`, v.rx.passi]),
       ...armatura.verifiche.map((v) => [`Pressoflessione retta in y, NEd = ${f(v.N, 1)} kN`, v.ry.passi]),
+      ...[...secondo.entries()].flatMap(([N, v]) => [...(v.sx ? [[`Secondo ordine in x, NEd = ${f(N, 1)} kN`, v.sx.passi]] : []), ...(v.sy ? [[`Secondo ordine in y, NEd = ${f(N, 1)} kN`, v.sy.passi]] : [])]),
       ...(tx ? [["Taglio nel piano x", tx.passi]] : []), ...(ty ? [["Taglio nel piano y", ty.passi]] : [])],
   };
 }

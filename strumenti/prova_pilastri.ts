@@ -1,6 +1,7 @@
 // deno run strumenti/prova_pilastri.ts — pilastri in c.a., NTC 2018. Soluzioni note: conti a mano qui nei commenti.
 import { alfaDeviata, dominioMN, pilastroCA, pressoflessione, svgDominio } from "../app/verifiche_pilastri.js";
 import { flessione } from "../app/verifiche_ca.js";
+import { secondoOrdine, viscosita } from "../app/secondo_ordine.js";
 const ok = (v: unknown, m: string) => { if (!v) throw new Error(m); };
 const vicino = (a: number, b: number, t: number, m: string) => ok(Math.abs(a - b) <= t, `${m}: ${a} invece di ${b}`);
 
@@ -49,11 +50,25 @@ vicino(p.lamX, 34.641, 1e-3, "snellezza"); vicino(p.lim, 39.922, 1e-3, "snellezz
 ok(!p.avvisi.some((a) => a.includes("Snellezza")), "nessun avviso di snellezza");
 // Staffe: φ ≥ max(6; 12/4) → φ6; passo ≤ min(12·12 = 144; 250) → 140 mm.
 ok(p.staffe.phi === 6 && p.staffe.s === 140, "staffe " + JSON.stringify(p.staffe));
-// Eccentricità minima: pilastro solo compresso, NEd = 800 kN, l0 = 5 m → e = 25 mm → MEd = 20 kNm in ogni direzione.
-const pc = pilastroCA({ bx: 300, by: 300, NEd: 800, L0x: 5 });
-vicino(pc.verifiche[0].Mx, 20, 1e-9, "eccentricità minima"); vicino(pc.ex, 25, 1e-9, "e = l0/200");
-// Pilastro lungo e snello: l0 = 6 m → λ = 69,3 > 39,9: avviso.
-ok(pilastroCA({ bx: 300, by: 300, NEd: 500, L0x: 6 }).avvisi.some((a) => a.includes("Snellezza")), "avviso di snellezza");
+// Eccentricità minima: pilastro poco compresso, NEd = 100 kN, l0 = 5 m → e = 25 mm → MEd = 2,5 kNm in ogni direzione.
+// ν = 100/1275 = 0,0784 → λlim = 89,3 > λ = 57,7: niente secondo ordine.
+const pc = pilastroCA({ bx: 300, by: 300, NEd: 100, L0x: 5 });
+vicino(pc.verifiche[0].Mx, 2.5, 1e-9, "eccentricità minima"); vicino(pc.ex, 25, 1e-9, "e = l0/200"); ok(!pc.secondo.get(100).sx, "non snello");
+
+// Secondo ordine (NTC [4.1.44], amplificazione (8.41b) di Cosenza-Manfredi-Pecce). 300 × 300, C25/30, NEd = 800 kN, l0 = 5 m, φ = 2.
+// Ecm = 22 000·3,3^0,3 = 31 475,8; Ecd = Ecm/1,2 = 26 229,8; Ic = 300⁴/12 = 675·10⁶; EI = 0,3·26 229,8·675·10⁶/(1 + 1) = 2655,77 kNm².
+// NB = π²·2655,77/25 = 1048,46 kN. M1 = 0,025·800 + 800·5/300 = 20 + 13,333 = 33,333; M = 33,333/(1 − 800/1048,46) = 140,66 kNm.
+const so = secondoOrdine({ b: 300, h: 300, NEd: 800, M1: 20, l0: 5, cls: "C25/30", phi: 2 });
+vicino(so.EI / 1e9, 2655.77, 1e-2, "EI nominale"); vicino(so.NB, 1048.46, 1e-2, "carico critico"); vicino(so.M, 140.663, 1e-2, "momento amplificato");
+ok(secondoOrdine({ b: 300, h: 300, NEd: 1100, M1: 20, l0: 5, phi: 2 }).instabile, "oltre il carico critico");
+// Nel pilastro: λ = 57,7 > λlim = 25/√(800/1275) = 31,56 → stesso momento con φ = 2; troppo grande per la sezione.
+const ps = pilastroCA({ bx: 300, by: 300, NEd: 800, L0x: 5, phi: 2 });
+vicino(ps.verifiche[0].Mx, 140.663, 1e-2, "momento del secondo ordine nel pilastro"); ok(!ps.regge && ps.avvisi.some((a) => a.includes("snello")), "pilastro snello");
+// Viscosità, Tab. 11.2.VII (55 %): h0 = 2·90 000/1200 = 150 mm, t0 = 30 giorni → 2,6.
+// Tab. 11.2.VI (75 %), h0 = 225, t0 = 10: a 7 giorni (2,7 + 2,5)/2 = 2,6; a 15 giorni (2,4 + 2,2)/2 = 2,3; 2,6 − 0,3·3/8 = 2,4875.
+vicino(viscosita({ h0: 150, t0: 30, umidita: 55 }), 2.6, 1e-12, "φ dalla tabella"); vicino(viscosita({ h0: 225, t0: 10, umidita: 75 }), 2.4875, 1e-12, "φ interpolato");
+vicino(viscosita({ h0: 50, t0: 100, umidita: 55 }), 2.5, 1e-12, "bordo della tabella"); vicino(ps.phi, 2, 0, "φ dato");
+vicino(pilastroCA({ bx: 300, by: 300, NEd: 800, L0x: 5 }).phi, 2.6, 1e-12, "φ predefinito");
 // Momento grande: le barre crescono finché l'indice scende sotto 1.
 const pg = pilastroCA({ bx: 300, by: 300, NEd: 500, Mx: 80, My: 60, L0x: 3 });
 ok(pg.regge && pg.indice <= 1 && pg.barre.As > p.barre.As, "progetto con momento grande " + JSON.stringify(pg.barre) + " " + pg.indice);
