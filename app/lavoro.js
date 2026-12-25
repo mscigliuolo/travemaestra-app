@@ -12,6 +12,8 @@ import { pilastroCA, dominioMN, svgDominio } from "./verifiche_pilastri.js";
 import { astaAcciaio, ACCIAI_CARPENTERIA, PROFILI as PROFILI_VERIFICA } from "./verifiche_acciaio.js";
 import { astaTubo, nomeTubo } from "./tubi_acciaio.js";
 import { astaAngolare, nomeAngolare } from "./angolari_acciaio.js";
+import { astaUPN, nomeUPN } from "./upn_acciaio.js";
+import { astaRettangolare, nomeRettangolare } from "./tubi_rettangolari.js";
 import { creaVista3D, COLORI } from "./lavoro3d.js";
 
 const $ = (id) => document.getElementById(id);
@@ -201,12 +203,12 @@ function sezione(t, base) {
   if (!t) return { ...base };
   const profilo = Object.keys(P.PROFILI_ACCIAIO).find((k) => k.replace(/\s/g, "").toLowerCase() === t.replace(/\s/g, "").toLowerCase());
   if (profilo) return { materiale: "acciaio", profilo };
-  const tb = nomeTubo(t);
+  const tb = nomeRettangolare(t) ?? nomeTubo(t);
   if (tb) return { materiale: "acciaio", profilo: tb.nome };
   const an = nomeAngolare(t);
   if (an) return { materiale: "acciaio", profilo: an.nome };
   const [x, y] = t.toLowerCase().split(/[x×*]/).map(numero);
-  if (!(x > 0 && y > 0)) throw new Error(`Sezione come 30x50 in cm, o un profilo come IPE 300, HE 240 B, CHS 168,3x8, L 100x10 o L 150x100x10.`);
+  if (!(x > 0 && y > 0)) throw new Error(`Sezione come 30x50 in cm, o un profilo come IPE 300, HE 240 B, UPN 200, CHS 168,3x8, RHS 200x100x8, SHS 100x5, L 100x10 o L 150x100x10.`);
   return { ...base, profilo: undefined, materiale: base.materiale === "acciaio" ? "ca" : base.materiale ?? "ca", b: x, h: y };
 }
 function scrivi(testo) {
@@ -432,23 +434,25 @@ function verificaElemento(p, e, valido) {
   }
   if (mat === "acciaio") {
     const nome = e.profilo ?? "IPE 270";
-    if (!PROFILI_VERIFICA[nome] && !nomeTubo(nome) && !nomeAngolare(nome)) throw new Error(`${nome}: geometria del profilo non ancora in archivio per le verifiche.`);
+    if (!PROFILI_VERIFICA[nome] && !nomeUPN(nome) && !nomeTubo(nome) && !nomeRettangolare(nome) && !nomeAngolare(nome)) throw new Error(`${nome}: geometria del profilo non ancora in archivio per le verifiche.`);
     const L0 = s.L0 ?? (trave ? 0 : P.piano(p, e.piano).quota - (P.pianoSotto(p, e.piano)?.quota ?? 0));
     const MEd = Math.max(0, ...s.MEd.map((m) => Math.abs(m.M)));
     const Llt = trave && s.L0 ? s.L0 : 0;
     if (nomeAngolare(nome)) {
-      const ra = astaAngolare({ profilo: nome, acciaio: CARPENTERIA(), NEd: s.NEd, MEd, L0, bulloni: s.mano.fori ?? 0, d0: s.mano.d0 ?? 0, p1: s.mano.p1 ?? 0, e2: s.mano.e2 ?? 0 });
+      const ra = astaAngolare({ profilo: nome, acciaio: CARPENTERIA(), NEd: s.NEd, MEd, Mz: s.mano.Mz ?? 0, VEd: s.VEd, Tt: s.mano.Tt ?? 0, L0, Llt, bulloni: s.mano.fori ?? 0, d0: s.mano.d0 ?? 0, p1: s.mano.p1 ?? 0, e2: s.mano.e2 ?? 0, ala: s.mano.ala ?? 0 });
+      const avvFreccia = trave ? ["Freccia della trave con angolare non verificata: con la flessione deviata lo spostamento non sta nel piano del carico."] : [];
       return {
-        riassunto: `${ra.nome} ${CARPENTERIA()}${s.NEd > 0 ? `, classe ${ra.sezione.classe === 3 ? "1-3" : 4} in compressione` : ", trazione"}`, sfruttamento: ra.sfruttamento, fonte: s.fonte,
-        dettaglio: `NEd ${fmt(s.NEd)} kN${ra.trazione ? ` → Nt,Rd ${fmt(ra.trazione.Nt)} kN` : ""}${ra.instabilita ? ` → Nb,Rd ${fmt(ra.instabilita.Nb)} kN (L0 = ${fmt(L0)} m, asse v)` : ""}`,
+        riassunto: `${ra.nome} ${CARPENTERIA()}${s.NEd > 0 ? `, classe ${ra.sezione.classe === 3 ? "1-3" : 4} in compressione` : s.NEd < 0 ? ", trazione" : ""}`, sfruttamento: ra.sfruttamento, fonte: s.fonte,
+        dettaglio: `NEd ${fmt(s.NEd)} kN${ra.trazione ? ` → Nt,Rd ${fmt(ra.trazione.Nt)} kN` : ""}${ra.instabilita ? ` → Nb,Rd ${fmt(ra.instabilita.Nb)} kN (L0 = ${fmt(L0)} m, modo ${ra.instabilita.modo})` : ""}${ra.flessione ? `, MEd ${fmt(MEd)} kNm → σ ${fmt(ra.flessione.sigma, 1)} N/mm²` : ""}${ra.svergolamento ? `, Mb,Rd ${fmt(ra.svergolamento.Mb)} kNm (L = ${fmt(Llt)} m)` : ""}${ra.pressoInflessione ? `, presso-flessione ${fmt(ra.pressoInflessione.sfruttamento, 3)}` : ""}`,
         gruppi: [["Asta con angolare", ra.passi]],
-        avvisi: [...ra.avvisi, ...avvisiCalc],
+        avvisi: [...ra.avvisi, ...avvisiCalc, ...avvFreccia],
       };
     }
     const Mz = s.mano.Mz ?? 0, Tt = s.mano.Tt ?? 0, fori = s.mano.fori ?? 0, d0 = s.mano.d0 ?? 0;
     if (fori > 0 && !(d0 > 0)) throw new Error("Fori: scrivi anche il diametro d0 [mm].");
-    const r = (nomeTubo(nome) ? astaTubo : astaAcciaio)({ profilo: nome, acciaio: CARPENTERIA(), NEd: s.NEd, MEd, Mz, VEd: s.VEd, L0, Llt, fori, d0, Tt });
-    const avvFori = fori > 0 && nomeTubo(nome) ? ["Fori: per i tubi la sezione netta non è ancora calcolata, i fori non sono considerati."] : fori > 0 && !(s.NEd < 0) ? [`I ${fori} fori contano solo per la trazione (sezione netta [4.2.7]); in compressione e flessione di classe 1 e 2 non riducono la resistenza.`] : [];
+    const tubo = nomeTubo(nome) || nomeRettangolare(nome), asta = nomeRettangolare(nome) ? astaRettangolare : nomeTubo(nome) ? astaTubo : nomeUPN(nome) ? astaUPN : astaAcciaio;
+    const r = asta({ profilo: nome, acciaio: CARPENTERIA(), NEd: s.NEd, MEd, Mz, VEd: s.VEd, L0, Llt, fori, d0, Tt });
+    const avvFori = fori > 0 && tubo ? ["Fori: per i tubi la sezione netta non è ancora calcolata, i fori non sono considerati."] : fori > 0 && !(s.NEd < 0) ? [`I ${fori} fori contano solo per la trazione (sezione netta [4.2.7]); in compressione e flessione di classe 1 e 2 non riducono la resistenza.`] : [];
     const avvLT = trave ? [Llt ? `Svergolamento con L = ${fmt(Llt)} m fra i ritegni torsionali, momento uniforme (C1 = 1, f = 1): a favore di sicurezza.` : "Svergolamento non verificato: si assume l'ala compressa trattenuta dal solaio. Agli appoggi è compressa l'ala inferiore: se non è trattenuta, scrivi in L0 la distanza fra i ritegni e la verifica si fa."] : [];
     const fc = trave ? frecceTrave(p, e, valido, false) : null;
     return {
@@ -527,7 +531,7 @@ function vistaElementi() {
     box.append(crea("label", { textContent: "Acciaio da carpenteria (Tab. 4.2.I) " }, sc));
   }
   if (!elementi.length) { box.append(crea("p", { textContent: ca ? "Nessuna trave in c.a.: disegnane una con la disciplina Calcestruzzo." : "Nessun elemento in acciaio: passa alla disciplina Acciaio e disegna travi o pilastri." })); return box; }
-  const unita = { MEd: "kNm", Mz: "kNm", Tt: "kNm", fori: "n.", d0: "mm", p1: "mm", e2: "mm", VEd: "kN", NEd: "kN", L0: "m", Mx: "kNm", My: "kNm", Vx: "kN", Vy: "kN" };
+  const unita = { MEd: "kNm", Mz: "kNm", Tt: "kNm", fori: "n.", d0: "mm", p1: "mm", e2: "mm", ala: "mm", VEd: "kN", NEd: "kN", L0: "m", Mx: "kNm", My: "kNm", Vx: "kN", Vy: "kN" };
   const suggerito = (e, c, pilastroCa) => {
     const x = valido ? e.sollCalc : null;
     if (!x) return c === "L0" && pilastroCa ? fmt(altezzaPiano(p, e)) : "";
@@ -567,8 +571,8 @@ function vistaElementi() {
     box.append(crea("div", { innerHTML: `<h2>Pilastri in c.a.</h2><p>Barre lungo il perimetro, staffe e pressoflessione deviata (NTC 2018 §4.1.2.3.4.2, [4.1.19]; armature [4.1.46], §4.1.6.1.2). Per NEd in grigio la compressione massima e la minima. Mx agisce nel piano x-z (altezza b della sezione), My nel piano y-z (altezza h). L0 vuoto = altezza di piano.</p>` }));
     if (pil.length) tabella(pil, CAMPI_PILASTRO, true); else box.append(crea("p", { textContent: "Nessun pilastro in c.a." }));
   } else {
-    tabella(elementi, ["NEd", "MEd", "Mz", "VEd", "Tt", "L0", "fori", "d0", "p1", "e2"], false);
-    box.append(crea("p", { className: "nota", textContent: "MEd agisce nel piano dell'anima (asse forte), Mz nel piano delle ali (asse debole): Mz si scrive a mano e attiva la flessione biassiale [4.2.38]-[4.2.39]. Tt è il momento torcente (torsione uniforme, ingobbamento libero). «fori» è il numero di fori nella stessa sezione trasversale, d0 il loro diametro: servono per la trazione con la sezione netta [4.2.7]. Per gli angolari (L 100x10, o L 150x100x10 a lati disuguali) collegati su una sola ala «fori» è il numero di bulloni in fila, p1 il passo, e2 la distanza del foro dal bordo (serve con un solo bullone); L0 è la lunghezza d'inflessione attorno all'asse debole." }));
+    tabella(elementi, ["NEd", "MEd", "Mz", "VEd", "Tt", "L0", "fori", "d0", "p1", "e2", "ala"], false);
+    box.append(crea("p", { className: "nota", textContent: "MEd agisce nel piano dell'anima (asse forte), Mz nel piano delle ali (asse debole): Mz si scrive a mano e attiva la flessione biassiale [4.2.38]-[4.2.39]. Tt è il momento torcente (torsione uniforme, ingobbamento libero). «fori» è il numero di fori nella stessa sezione trasversale, d0 il loro diametro: servono per la trazione con la sezione netta [4.2.7]. Per gli angolari (L 100x10, o L 150x100x10 a lati disuguali) collegati su una sola ala «fori» è il numero di bulloni in fila, p1 il passo, e2 la distanza del foro dal bordo (serve con un solo bullone), «ala» la larghezza dell'ala collegata quando i lati sono disuguali (vuoto = la minore, a favore di sicurezza); MEd agisce nel piano dell'ala lunga." }));
   }
   const sel = [...elementi, ...(ca ? p.pilastri.filter((e) => (e.materiale ?? "ca") === "ca") : [])].find((e) => e.id === stato.sel);
   if (sel) { try { const v = verificaElemento(p, sel, valido); if (v) box.append(crea("div", { innerHTML: `<h2>Passi di ${esc(sel.id)}</h2><p>Sollecitazioni: ${esc(v.fonte)}. ${esc(v.dettaglio)}</p>${v.html ? v.html() : ""}${passiHtml(v)}` })); } catch { /* errore già in tabella */ } }

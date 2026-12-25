@@ -117,7 +117,7 @@ export function classifica(nome, acc, { NEd = 0, MEd = 0 } = {}) {
 
 /**
  * Resistenza della sezione a sforzo normale, flessione retta nel piano dell'anima e taglio, con le interazioni del §4.2.4.1.2.
- * NEd positivo = compressione, negativo = trazione [kN]; MEd [kNm]; VEd [kN]. Sezioni di classe 1, 2 e 3 (la 4 non è trattata).
+ * NEd positivo = compressione, negativo = trazione [kN]; MEd [kNm]; VEd [kN]. Classe 4: verifica tensionale con Aeff e Weff.
  */
 /**
  * Area efficace di un profilo a I o H uniformemente compresso (classe 4), NTC 2018 §4.2.3.1 con rimando a UNI EN 1993-1-5;
@@ -137,17 +137,30 @@ export function areaEfficaceCompressa(p, eps) {
   };
 }
 
+/**
+ * Modulo di resistenza a flessione per la classe 4, [4.2.14]. La classe 4 dei profili a I e H in archivio nasce solo dalla compressione dell'anima:
+ * con la sola flessione sono tutti di classe 3 o migliore fino all'S355 (provato in prova_classe4.ts), quindi nulla è inattivo e Weff = Wel.
+ */
+function moduloFlessioneClasse4(p, nome, acc) {
+  const k = classifica(nome, acc, { MEd: 1 }).classe;
+  if (k === 4) throw new Error(`${nome} in ${acc} è di classe 4 con la sola flessione: modulo efficace non disponibile per i profili a I.`);
+  return { Weff: p.Wely, passo: passo("Modulo di resistenza (classe 4)", `con la sola flessione la sezione è di classe ${k}, nessuna parte è inattiva: Weff,y = Wel,y = ${f(p.Wely / 1000, 1)}·10³ mm³`, `${NTC} [4.2.13], [4.2.14]; Bernuzzi, pag. 313`) };
+}
+
 export function resistenzaSezione(nome, acc, { NEd = 0, MEd = 0, VEd = 0 } = {}) {
   const p = profilo(nome), a = acciaioCarpenteria(acc, p.tf), fy = a.fyk, g0 = GAMMA.M0;
   const cl = classifica(nome, acc, { NEd, MEd });
-  if (cl.classe === 4 && NEd > 0 && !MEd) {
+  if (cl.classe === 4 && NEd > 0) {
     const ef = areaEfficaceCompressa(p, a.eps), Nc = ef.Aeff * fy / g0 / 1000, Vc4 = p.Avz * fy / (Math.sqrt(3) * g0) / 1000;
-    const uso = Math.max(NEd / Nc, Math.abs(VEd) / Vc4);
-    return { profilo: p, acciaio: a, classe: 4, Aeff: ef.Aeff, Npl: Nc, Mc: 0, Vc: Vc4, sfruttamento: uso, avvisi: [],
+    const M4 = Math.abs(MEd), V4 = Math.abs(VEd) / Vc4, We = M4 ? moduloFlessioneClasse4(p, nome, acc) : null;
+    const rho = V4 > 0.5 ? (2 * V4 - 1) ** 2 : 0, fr = (1 - rho) * fy / g0, s = NEd * 1000 / ef.Aeff + (M4 ? M4 * 1e6 / We.Weff : 0);
+    const uso = Math.max(NEd / Nc, V4, M4 ? (fr > 0 ? s / fr : Infinity) : 0), extra = M4 ? [We.passo,
+      passo("Verifica tensionale (classe 4)", `σ = N/Aeff + M/Weff = ${f(s, 1)} N/mm² rispetto a ${rho ? `(1 − ρ) fyk/γM0 con ρ = (2VEd/Vc,Rd − 1)² = ${f(rho, 3)}, cioè ` : "fyk/γM0 = "}${f(fr, 1)} N/mm² → ${f(s / fr, 3)}`, `${NTC} §4.2.4.1.2.8, [4.2.4]${rho ? ", [4.2.40]" : ""}; Bernuzzi, (9.20b) con eN = 0 (sezione simmetrica)`)] : [];
+    return { profilo: p, acciaio: a, classe: 4, Aeff: ef.Aeff, Weff: We?.Weff, rho, Npl: Nc, Mc: M4 ? We.Weff * fy / g0 / 1e6 : 0, Vc: Vc4, sfruttamento: uso, avvisi: [],
       passi: [...cl.passi, ...ef.passi, passo("Sforzo normale (classe 4)", `Nc,Rd = Aeff fyk / γM0 = ${f(ef.Aeff, 0)} × ${fy} / 1,05 = ${f(Nc, 1)} kN → ${f(NEd / Nc, 3)}`, `${NTC} [4.2.10]`),
-        passo("Taglio", `Vc,Rd = Av fyk / (√3 γM0) = ${f(Vc4, 1)} kN → ${f(Math.abs(VEd) / Vc4, 3)}`, `${NTC} [4.2.17], [4.2.18]`)] };
+        passo("Taglio", `Vc,Rd = Av fyk / (√3 γM0) = ${f(Vc4, 1)} kN → ${f(Math.abs(VEd) / Vc4, 3)}`, `${NTC} [4.2.17], [4.2.18]`), ...extra] };
   }
-  if (cl.classe === 4) throw new Error(`${nome} in ${acc} è di classe 4 con flessione: serve il modulo efficace (UNI EN 1993-1-5), non ancora disponibile.`);
+  if (cl.classe === 4) throw new Error(`${nome} in ${acc} è di classe 4 con la sola flessione: modulo efficace non disponibile per i profili a I.`);
   const N = Math.abs(NEd), M = Math.abs(MEd), V = Math.abs(VEd);
   const Npl = p.A * fy / g0 / 1000;                                   // [4.2.6] e [4.2.10]
   const plastica = cl.classe <= 2, W = plastica ? p.Wply : p.Wely;
@@ -209,7 +222,11 @@ export function chi(lam, alfa) {
 export function flessioneBiassiale(nome, acc, { NEd = 0, My = 0, Mz = 0 }) {
   const p = profilo(nome), a = acciaioCarpenteria(acc, p.tf), fy = a.fyk, g0 = GAMMA.M0;
   const cl = classifica(nome, acc, { NEd, MEd: My });
-  if (cl.classe === 4) throw new Error(`${nome} in ${acc} è di classe 4: serve la sezione efficace, non ancora disponibile.`);
+  if (cl.classe === 4) {
+    const ef = NEd > 0 ? areaEfficaceCompressa(p, a.eps) : null, Ac = ef?.Aeff ?? p.A, We = moduloFlessioneClasse4(p, nome, acc), fd = fy / g0;
+    const s = Math.abs(NEd) * 1000 / Ac + Math.abs(My) * 1e6 / We.Weff + Math.abs(Mz) * 1e6 / p.Welz, sfr = s / fd;
+    return { classe: 4, sfruttamento: sfr, passi: [...cl.passi, passo("Verifica tensionale biassiale (classe 4)", `σ = N/Aeff + My/Weff,y + Mz/Weff,z = ${f(s, 1)} N/mm² rispetto a fyk/γM0 = ${f(fd, 1)} N/mm² → ${f(sfr, 3)} (Weff = Wel: con la sola flessione nessuna parte è inattiva)`, `${NTC} §4.2.4.1.2.8, [4.2.4]; Bernuzzi, (9.20b) con eN = 0`)] };
+  }
   const N = Math.abs(NEd), my = Math.abs(My), mz = Math.abs(Mz);
   if (cl.classe === 3) {
     const s = N * 1000 / p.A + my * 1e6 / p.Wely + mz * 1e6 / p.Welz, fd = fy / g0, sfr = s / fd;
@@ -366,7 +383,6 @@ export function momentoEquivalente({ Mmax = 0, Ma, Mb }) {
 export function pressoInflessa(nome, acc, { NEd, MEd = 0, Mz = 0, Ma, Mb, L0y, L0z = L0y, Llt = 0, C1 = 1 }) {
   const p = profilo(nome), a = acciaioCarpenteria(acc, p.tf), fy = a.fyk, g1 = GAMMA.M1;
   const cl = classifica(nome, acc, { NEd, MEd: Math.max(Math.abs(MEd), Math.abs(Ma ?? 0), Math.abs(Mb ?? 0)) });
-  if (cl.classe === 4) throw new Error(`${nome} in ${acc} è di classe 4: serve la sezione efficace, non ancora disponibile.`);
   const comp = astaCompressa(nome, acc, { NEd, L0y, L0z }), ay = comp.assi.find((x) => x.asse === "y"), az = comp.assi.find((x) => x.asse === "z");
   const chiMin = Math.min(...comp.assi.map((x) => x.chi)), W = cl.classe <= 2 ? p.Wply : p.Wely;
   const Wz = cl.classe <= 2 ? p.Wplz : p.Welz;
@@ -375,14 +391,14 @@ export function pressoInflessa(nome, acc, { NEd, MEd = 0, Mz = 0, Ma, Mb, L0y, L
   if (amp <= 0) throw new Error(`NEd = ${f(NEd, 1)} kN supera il carico critico Ncr,y = ${f(ay.Ncr, 1)} kN.`);
   const ampz = 1 - NEd / az.Ncr;
   if (Mz && ampz <= 0) throw new Error(`NEd = ${f(NEd, 1)} kN supera il carico critico Ncr,z = ${f(az.Ncr, 1)} kN.`);
-  const t1 = NEd * 1000 / (chiMin * p.A * fy / g1), t2 = eq.Meq * 1e6 / (chiLT * W * amp * fy / g1);
+  const t1 = NEd / comp.Nb, t2 = eq.Meq * 1e6 / (chiLT * W * amp * fy / g1);
   const t3 = Mz ? Math.abs(Mz) * 1e6 / (Wz * ampz * fy / g1) : 0, sfr = t1 + t2 + t3;
   return {
     t1, t2, t3, sfruttamento: sfr, chiMin, chiLT, Meq: eq.Meq, Ncry: ay.Ncr, svergolamento: lt, compressione: comp,
     passi: [
       passo("Momento equivalente", eq.regola + ` → Meq = ${f(eq.Meq)} kNm`, "Bernuzzi, (9.38)-(9.40); Circolare 617/2009, metodo A"),
       passo("Fattori di riduzione", `χmin = ${f(chiMin, 4)} (aste compresse, [4.2.44]); χLT = ${lt ? `${f(chiLT, 3)} (svergolamento con L = ${f(Llt)} m)` : "1 (torsione impedita)"}; Ncr,y = ${f(ay.Ncr, 1)} kN${Mz ? `; Ncr,z = ${f(az.Ncr, 1)} kN` : ""}`, `${NTC} [4.2.44], [4.2.50]`),
-      passo("Verifica di stabilità a presso-flessione", `NEd/(χmin A fyk/γM1) + Meq/(χLT Wy (1 − NEd/Ncr,y) fyk/γM1)${Mz ? " + Mz,eq/(Wz (1 − NEd/Ncr,z) fyk/γM1)" : ""} = ${f(t1, 3)} + ${f(t2, 3)}${Mz ? ` + ${f(t3, 3)}` : ""} = ${f(sfr, 3)} ${sfr <= 1 ? "≤" : ">"} 1`, "Bernuzzi, (9.41); NTC 2018 §4.2.4.1.3.3"),
+      passo("Verifica di stabilità a presso-flessione", `NEd/(χmin ${comp.Aeff ? "Aeff" : "A"} fyk/γM1) + Meq/(χLT Wy (1 − NEd/Ncr,y) fyk/γM1)${Mz ? " + Mz,eq/(Wz (1 − NEd/Ncr,z) fyk/γM1)" : ""} = ${f(t1, 3)} + ${f(t2, 3)}${Mz ? ` + ${f(t3, 3)}` : ""} = ${f(sfr, 3)} ${sfr <= 1 ? "≤" : ">"} 1`, "Bernuzzi, (9.41); NTC 2018 §4.2.4.1.3.3"),
     ],
   };
 }
@@ -398,7 +414,8 @@ export function astaAcciaio({ profilo: nome, acciaio: acc = "S275", NEd = 0, MEd
   const to = Tt ? torsioneUniforme(nome, acc, { Tt, VEd }) : null;
   const bi = Mz ? flessioneBiassiale(nome, acc, { NEd, My: MEd, Mz }) : null;
   const avvisi = [...sez.avvisi, ...(inst?.avvisi ?? []), ...(to?.avvisi ?? [])];
+  if (Mz && Math.abs(VEd) > 0.5 * sez.Vc) avvisi.push("VEd oltre 0,5 Vc,Rd: la verifica biassiale non riduce i momenti per il taglio (§4.2.4.1.2.9).");
   if (pf) avvisi.push(`Compressione con flessione: stabilità col metodo A della Circolare 617/2009 (§4.2.4.1.3.3), Meq = Mmax a favore di sicurezza${Llt ? "" : ", torsione considerata impedita (χLT = 1)"}.`);
-  return { sezione: sez, instabilita: inst, svergolamento: lt, pressoInflessione: pf, sfruttamento: Math.max(sez.sfruttamento, inst?.sfruttamento ?? 0, lt?.sfruttamento ?? 0, pf?.sfruttamento ?? 0, tr?.sfruttamento ?? 0, bi?.sfruttamento ?? 0, to?.sfruttamento ?? 0), biassiale: bi, torsione: to, passi: [...sez.passi, ...(bi ? bi.passi.filter((x) => !CLASSIFICA.has(x.cosa)) : []), ...(inst ? inst.passi.slice(4) : []), ...(lt?.passi ?? []), ...(pf?.passi ?? []), ...(tr?.passi ?? []), ...(to?.passi ?? [])], trazione: tr, avvisi };
+  return { sezione: sez, instabilita: inst, svergolamento: lt, pressoInflessione: pf, sfruttamento: Math.max(sez.sfruttamento, inst?.sfruttamento ?? 0, lt?.sfruttamento ?? 0, pf?.sfruttamento ?? 0, tr?.sfruttamento ?? 0, bi?.sfruttamento ?? 0, to?.sfruttamento ?? 0), biassiale: bi, torsione: to, passi: [...sez.passi, ...(bi ? bi.passi.filter((x) => !CLASSIFICA.has(x.cosa)) : []), ...(inst ? inst.passi.slice(4).filter((x) => sez.classe !== 4 || x.cosa !== "Area efficace (classe 4)") : []), ...(lt?.passi ?? []), ...(pf?.passi ?? []), ...(tr?.passi ?? []), ...(to?.passi ?? [])], trazione: tr, avvisi };
 }
 

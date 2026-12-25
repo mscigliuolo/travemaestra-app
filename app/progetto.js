@@ -8,6 +8,8 @@ import { CATALOGO_PROFILI } from "./profili_catalogo.js";
 import { nomeTubo, proprietaTubo } from "./tubi_acciaio.js";
 import { nomeAngolare } from "./angolari_acciaio.js";
 import { CATALOGO_ANGOLARI } from "./profili_angolari.js";
+import { CATALOGO_UPN } from "./profili_upn.js";
+import { nomeRettangolare, proprietaRettangolare } from "./tubi_rettangolari.js";
 
 const TOLL = 1e-6;
 const arrot = (v) => Math.round(v * 1e6) / 1e6;
@@ -19,7 +21,7 @@ export const MATERIALI = { ca: "Calcestruzzo armato", acciaio: "Acciaio", legno:
 export const DISCIPLINE = { ca: "Calcestruzzo", acciaio: "Acciaio", legno: "Legno", misto: "Misto" };
 /**
  * Profili in acciaio disponibili nel motore: A [cm²], I [cm⁴] attorno all'asse forte, h e b [mm].
- * I primi quattro come in motore/travemaestra/profili.py; gli altri IPE e HE dall'archivio app/profili_catalogo.js.
+ * I primi quattro come in motore/travemaestra/profili.py; gli altri IPE e HE dall'archivio app/profili_catalogo.js, gli UPN da app/profili_upn.js.
  */
 export const PROFILI_ACCIAIO = {
   ...Object.fromEntries(Object.entries(CATALOGO_PROFILI).map(([k, p]) => [k, { A: p.cat.A, I: p.cat.Iy, h: p.h, b: p.b }])),
@@ -27,12 +29,16 @@ export const PROFILI_ACCIAIO = {
   "IPE 270": { A: 45.94, I: 5790, h: 270, b: 135 },
   "IPE 330": { A: 62.61, I: 11770, h: 330, b: 160 },
   "HE 200 B": { A: 78.1, I: 5696, h: 200, b: 200 },
+  ...Object.fromEntries(Object.entries(CATALOGO_UPN).map(([k, p]) => [k, { A: p.cat.A, I: p.cat.Iy, h: p.h, b: p.b }])),
 };
-/** Dati di un profilo per il modello: dall'archivio (anche gli angolari, con I attorno all'asse parallelo all'ala), oppure un tubo tondo scritto come «CHS 168,3x8». */
+const ELENCO = "ci sono IPE 80-600, HE 100-1000 A, B, M, UPN 50-400, gli angolari come L 100x10 e i tubi scritti come CHS 168,3x8, RHS 200x100x8, SHS 100x5 (CFRHS e CFSHS se formati a freddo)";
+/** Dati di un profilo per il modello: dall'archivio (anche gli angolari, con I attorno all'asse parallelo all'ala), oppure un tubo scritto come «CHS 168,3x8» o «RHS 200x100x8». */
 export function datiProfilo(nome) {
   if (PROFILI_ACCIAIO[nome]) return PROFILI_ACCIAIO[nome];
   const an = nomeAngolare(nome), L = an && CATALOGO_ANGOLARI[an.nome];
   if (L) return { A: L.cat.A, I: L.cat.Iy, h: L.h, b: L.b, angolare: true };
+  const re = nomeRettangolare(nome);
+  if (re) { const q = proprietaRettangolare(re); return { A: Math.round(q.A) / 100, I: Math.round(q.Iy / 100) / 100, h: re.h, b: re.b, tubo: true }; }
   const tb = nomeTubo(nome);
   if (!tb) return null;
   const q = proprietaTubo(tb.D, tb.t);
@@ -44,7 +50,7 @@ export const E_ACCIAIO = 210000;   // N/mm², NTC 2018 §11.3.4.1
 export function sezioneElemento(p, e) {
   const materiale = e.materiale ?? "ca";
   if (materiale === "acciaio") {
-    const nome = e.profilo ?? "IPE 270", s = datiProfilo(nome) ?? errore(`Profilo ${nome} non in archivio: ci sono IPE 80-600, HE 100-1000 A, B, M, i tubi tondi scritti come CHS 168,3x8 e gli angolari come L 100x10.`);
+    const nome = e.profilo ?? "IPE 270", s = datiProfilo(nome) ?? errore(`Profilo ${nome} non in archivio: ${ELENCO}.`);
     const A = s.A * 1e-4;
     return { nome, materiale, A, I: s.I * 1e-8, E: E_ACCIAIO * 1e3, peso: PESI.acciaio * A, b: s.b / 10, h: s.h / 10, contoPeso: `78,5 × ${s.A} cm² = ${arrot(PESI.acciaio * A)} kN/m` };
   }
@@ -60,7 +66,7 @@ export function sezioneElemento(p, e) {
 }
 const opzioniMateriale = ({ materiale = "ca", profilo, classe } = {}) => {
   if (!MATERIALI[materiale]) errore(`Materiale ${materiale} sconosciuto: ca, acciaio o legno.`);
-  if (materiale === "acciaio" && profilo && !datiProfilo(profilo)) errore(`Profilo ${profilo} non in archivio: ci sono IPE 80-600, HE 100-1000 A, B, M, i tubi tondi scritti come CHS 168,3x8 e gli angolari come L 100x10.`);
+  if (materiale === "acciaio" && profilo && !datiProfilo(profilo)) errore(`Profilo ${profilo} non in archivio: ${ELENCO}.`);
   return { materiale, ...(materiale === "acciaio" ? { profilo: profilo ?? "IPE 270" } : {}), ...(materiale === "legno" && classe ? { classe } : {}) };
 };
 
