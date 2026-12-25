@@ -206,7 +206,7 @@ function sezione(t, base) {
   const an = nomeAngolare(t);
   if (an) return { materiale: "acciaio", profilo: an.nome };
   const [x, y] = t.toLowerCase().split(/[x×*]/).map(numero);
-  if (!(x > 0 && y > 0)) throw new Error(`Sezione come 30x50 in cm, o un profilo come IPE 300, HE 240 B, CHS 168,3x8 o L 100x10.`);
+  if (!(x > 0 && y > 0)) throw new Error(`Sezione come 30x50 in cm, o un profilo come IPE 300, HE 240 B, CHS 168,3x8, L 100x10 o L 150x100x10.`);
   return { ...base, profilo: undefined, materiale: base.materiale === "acciaio" ? "ca" : base.materiale ?? "ca", b: x, h: y };
 }
 function scrivi(testo) {
@@ -568,7 +568,7 @@ function vistaElementi() {
     if (pil.length) tabella(pil, CAMPI_PILASTRO, true); else box.append(crea("p", { textContent: "Nessun pilastro in c.a." }));
   } else {
     tabella(elementi, ["NEd", "MEd", "Mz", "VEd", "Tt", "L0", "fori", "d0", "p1", "e2"], false);
-    box.append(crea("p", { className: "nota", textContent: "MEd agisce nel piano dell'anima (asse forte), Mz nel piano delle ali (asse debole): Mz si scrive a mano e attiva la flessione biassiale [4.2.38]-[4.2.39]. Tt è il momento torcente (torsione uniforme, ingobbamento libero). «fori» è il numero di fori nella stessa sezione trasversale, d0 il loro diametro: servono per la trazione con la sezione netta [4.2.7]. Per gli angolari (L 100x10) collegati su una sola ala «fori» è il numero di bulloni in fila, p1 il passo, e2 la distanza del foro dal bordo (serve con un solo bullone); L0 è la lunghezza d'inflessione attorno all'asse debole." }));
+    box.append(crea("p", { className: "nota", textContent: "MEd agisce nel piano dell'anima (asse forte), Mz nel piano delle ali (asse debole): Mz si scrive a mano e attiva la flessione biassiale [4.2.38]-[4.2.39]. Tt è il momento torcente (torsione uniforme, ingobbamento libero). «fori» è il numero di fori nella stessa sezione trasversale, d0 il loro diametro: servono per la trazione con la sezione netta [4.2.7]. Per gli angolari (L 100x10, o L 150x100x10 a lati disuguali) collegati su una sola ala «fori» è il numero di bulloni in fila, p1 il passo, e2 la distanza del foro dal bordo (serve con un solo bullone); L0 è la lunghezza d'inflessione attorno all'asse debole." }));
   }
   const sel = [...elementi, ...(ca ? p.pilastri.filter((e) => (e.materiale ?? "ca") === "ca") : [])].find((e) => e.id === stato.sel);
   if (sel) { try { const v = verificaElemento(p, sel, valido); if (v) box.append(crea("div", { innerHTML: `<h2>Passi di ${esc(sel.id)}</h2><p>Sollecitazioni: ${esc(v.fonte)}. ${esc(v.dettaglio)}</p>${v.html ? v.html() : ""}${passiHtml(v)}` })); } catch { /* errore già in tabella */ } }

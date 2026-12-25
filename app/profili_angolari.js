@@ -1,5 +1,5 @@
-// Archivio degli angolari a lati uguali laminati a caldo (EN 10056-1).
-// Fonte: ArcelorMittal, «Orange Book» (orangebook.arcelormittal.com), tabella «Equal leg angles - L - S355 - 1. Section properties»,
+// Archivio degli angolari laminati a caldo, a lati uguali e disuguali (EN 10056-1).
+// Fonte: ArcelorMittal, «Orange Book» (orangebook.arcelormittal.com), tabelle «Equal leg angles - L - S355 - 1. Section properties» e «Unequal leg angles - L - S355 - 1. Section properties»,
 // consultata il 25/12/2026. h, b, t, r1 (raccordo), r2 (punte) in mm; valori di catalogo come nella fonte:
 // A [cm²], e [cm] distanza del baricentro dal dorso, I [cm⁴], i [cm], Wel [cm³], It [cm⁴]. Ricontrollati con la geometria in strumenti/prova_angolari.ts.
 export const CATALOGO_ANGOLARI = {
@@ -195,4 +195,38 @@ export const CATALOGO_ANGOLARI = {
   "L 30x3": { h: 30, b: 30, t: 3, r1: 5, r2: 2.5, cat: {A: 1.74, e: 0.84, Iy: 1.4, Iu: 2.22, Iv: 0.585, iy: 0.9, iu: 1.13, iv: 0.58, Wely: 0.65, It: 0.061} },
   "L 25x4": { h: 25, b: 25, t: 4, r1: 3.5, r2: 1.75, cat: {A: 1.85, e: 0.76, Iy: 1.02, Iu: 1.61, Iv: 0.43, iy: 0.74, iu: 0.93, iv: 0.48, Wely: 0.59, It: 0.107} },
   "L 25x3": { h: 25, b: 25, t: 3, r1: 3.5, r2: 1.75, cat: {A: 1.42, e: 0.72, Iy: 0.8, Iu: 1.27, Iv: 0.33, iy: 0.75, iu: 0.945, iv: 0.48, Wely: 0.45, It: 0.047} },
+  // Lati disuguali (EN 10056-1), tabella «Unequal leg angles - L - S355 - 1. Section properties»: h ala lunga, b ala corta;
+  // ez distanza del baricentro dal dorso dell'ala corta (cy nella fonte), ey dal dorso dell'ala lunga (cz), tana = tan α fra y e u.
+  "L 250x90x16": { h: 250, b: 90, t: 16, r1: 18, r2: 9, cat: {A: 52.1, ez: 9.7, ey: 1.81, Iy: 3330, Iz: 239, Iu: 3400, Iv: 168, iy: 7.98, iz: 2.14, iu: 8.07, iv: 1.79, Wely: 217, Welz: 33.3, tana: 0.149, It: 47.9} },
+  "L 250x90x14": { h: 250, b: 90, t: 14, r1: 18, r2: 9, cat: {A: 46, ez: 9.6, ey: 1.72, Iy: 2950, Iz: 214, Iu: 3020, Iv: 149, iy: 8.01, iz: 2.15, iu: 8.1, iv: 1.8, Wely: 192, Welz: 29.4, tana: 0.151, It: 32.6} },
+  "L 250x90x12": { h: 250, b: 90, t: 12, r1: 18, r2: 9, cat: {A: 39.7, ez: 9.5, ey: 1.64, Iy: 2560, Iz: 187, Iu: 2620, Iv: 130, iy: 8.04, iz: 2.17, iu: 8.13, iv: 1.81, Wely: 166, Welz: 25.4, tana: 0.152, It: 20.9} },
+  "L 200x100x16": { h: 200, b: 100, t: 16, r1: 15, r2: 7.5, cat: {A: 45.7, ez: 7.2, ey: 2.26, Iy: 1860, Iz: 316, Iu: 1970, Iv: 204, iy: 6.38, iz: 2.6, iu: 6.57, iv: 2.11, Wely: 145, Welz: 40.8, tana: 0.258, It: 41.4} },
+  "L 200x100x15": { h: 200, b: 100, t: 15, r1: 15, r2: 7.5, cat: {A: 43, ez: 7.16, ey: 2.22, Iy: 1760, Iz: 299, Iu: 1860, Iv: 193, iy: 6.4, iz: 2.64, iu: 6.59, iv: 2.12, Wely: 137, Welz: 38.5, tana: 0.26, It: 34.3} },
+  "L 200x100x14": { h: 200, b: 100, t: 14, r1: 15, r2: 7.5, cat: {A: 40.3, ez: 7.12, ey: 2.18, Iy: 1650, Iz: 282, Iu: 1760, Iv: 182, iy: 6.41, iz: 2.7, iu: 6.6, iv: 2.12, Wely: 128, Welz: 36.1, tana: 0.261, It: 28.1} },
+  "L 200x100x12": { h: 200, b: 100, t: 12, r1: 15, r2: 7.5, cat: {A: 34.8, ez: 7.03, ey: 2.1, Iy: 1440, Iz: 247, Iu: 1530, Iv: 159, iy: 6.43, iz: 2.67, iu: 6.63, iv: 2.14, Wely: 111, Welz: 31.3, tana: 0.262, It: 18} },
+  "L 200x100x10": { h: 200, b: 100, t: 10, r1: 15, r2: 7.5, cat: {A: 29.2, ez: 6.93, ey: 2.01, Iy: 1220, Iz: 210, Iu: 1290, Iv: 135, iy: 6.46, iz: 2.68, iu: 6.65, iv: 2.15, Wely: 93.2, Welz: 26.3, tana: 0.263, It: 10.7} },
+  "L 150x100x14": { h: 150, b: 100, t: 14, r1: 12, r2: 6, cat: {A: 33.2, ez: 4.98, ey: 2.5, Iy: 744, Iz: 265, Iu: 856, Iv: 153, iy: 4.7, iz: 2.8, iu: 5.08, iv: 2.15, Wely: 74.3, Welz: 35.3, tana: 0.434, It: 22.9} },
+  "L 150x100x12": { h: 150, b: 100, t: 12, r1: 12, r2: 6, cat: {A: 28.7, ez: 4.89, ey: 2.42, Iy: 651, Iz: 233, Iu: 749, Iv: 134, iy: 4.76, iz: 2.85, iu: 5.11, iv: 2.16, Wely: 64.4, Welz: 30.7, tana: 0.436, It: 14.6} },
+  "L 150x100x10": { h: 150, b: 100, t: 10, r1: 12, r2: 6, cat: {A: 24.2, ez: 4.81, ey: 2.34, Iy: 553, Iz: 199, Iu: 637, Iv: 114, iy: 4.79, iz: 2.87, iu: 5.13, iv: 2.17, Wely: 54.2, Welz: 25.9, tana: 0.438, It: 8.63} },
+  "L 150x90x12": { h: 150, b: 90, t: 12, r1: 12, r2: 6, cat: {A: 27.5, ez: 5.08, ey: 2.12, Iy: 627, Iz: 171, Iu: 694, Iv: 104, iy: 4.77, iz: 2.49, iu: 5.02, iv: 1.94, Wely: 63.2, Welz: 24.8, tana: 0.358, It: 14.1} },
+  "L 150x90x11": { h: 150, b: 90, t: 11, r1: 12, r2: 6, cat: {A: 25.3, ez: 5.04, ey: 2.08, Iy: 581, Iz: 159, Iu: 644, Iv: 95.7, iy: 4.8, iz: 2.5, iu: 5.04, iv: 1.94, Wely: 58.3, Welz: 22.9, tana: 0.359, It: 10.9} },
+  "L 150x90x10": { h: 150, b: 90, t: 10, r1: 12, r2: 6, cat: {A: 23.2, ez: 5, ey: 2.04, Iy: 533, Iz: 146, Iu: 591, Iv: 88.3, iy: 4.8, iz: 2.51, iu: 5.05, iv: 1.95, Wely: 53.3, Welz: 21, tana: 0.36, It: 8.3} },
+  "L 140x90x14": { h: 140, b: 90, t: 14, r1: 11, r2: 5.5, cat: {A: 30.4, ez: 4.74, ey: 2.27, Iy: 592, Iz: 191, Iu: 670, Iv: 113, iy: 4.4, iz: 2.5, iu: 4.7, iv: 1.93, Wely: 64, Welz: 28.4, tana: 0.403, It: 20.8} },
+  "L 140x90x12": { h: 140, b: 90, t: 12, r1: 11, r2: 5.5, cat: {A: 26.3, ez: 4.66, ey: 2.19, Iy: 518, Iz: 168, Iu: 588, Iv: 98.9, iy: 4.4, iz: 2.5, iu: 4.73, iv: 1.94, Wely: 55.5, Welz: 24.7, tana: 0.406, It: 13.3} },
+  "L 140x90x10": { h: 140, b: 90, t: 10, r1: 11, r2: 5.5, cat: {A: 22.1, ez: 4.58, ey: 2.11, Iy: 441, Iz: 144, Iu: 501, Iv: 84.2, iy: 4.5, iz: 2.6, iu: 4.76, iv: 1.95, Wely: 46.8, Welz: 20.9, tana: 0.409, It: 7.87} },
+  "L 140x90x8": { h: 140, b: 90, t: 8, r1: 11, r2: 5.5, cat: {A: 17.9, ez: 4.49, ey: 2.03, Iy: 360, Iz: 118, Iu: 409, Iv: 68.9, iy: 4.5, iz: 2.6, iu: 4.78, iv: 1.96, Wely: 37.9, Welz: 17, tana: 0.411, It: 4.13} },
+  "L 130x90x14": { h: 130, b: 90, t: 14, r1: 11, r2: 5.5, cat: {A: 29, ez: 4.33, ey: 2.34, Iy: 481, Iz: 188, Iu: 562, Iv: 107, iy: 4.1, iz: 2.6, iu: 4.4, iv: 1.93, Wely: 55.5, Welz: 28.2, tana: 0.463, It: 19.9} },
+  "L 130x90x12": { h: 130, b: 90, t: 12, r1: 11, r2: 5.5, cat: {A: 25.1, ez: 4.24, ey: 2.26, Iy: 420, Iz: 164, Iu: 492, Iv: 93.3, iy: 4.1, iz: 2.6, iu: 4.42, iv: 1.93, Wely: 48, Welz: 24.4, tana: 0.467, It: 12.8} },
+  "L 130x90x10": { h: 130, b: 90, t: 10, r1: 11, r2: 5.5, cat: {A: 21.2, ez: 4.16, ey: 2.19, Iy: 360, Iz: 142, Iu: 422, Iv: 79.9, iy: 4.1, iz: 2.6, iu: 4.46, iv: 1.94, Wely: 40.7, Welz: 20.8, tana: 0.469, It: 7.54} },
+  "L 120x80x12": { h: 120, b: 80, t: 12, r1: 11, r2: 5.5, cat: {A: 22.7, ez: 4, ey: 2.03, Iy: 323, Iz: 114, Iu: 371, Iv: 66.7, iy: 3.77, iz: 2.24, iu: 4.04, iv: 1.71, Wely: 40.4, Welz: 19.1, tana: 0.431, It: 11.6} },
+  "L 120x80x10": { h: 120, b: 80, t: 10, r1: 11, r2: 5.5, cat: {A: 19.1, ez: 3.92, ey: 1.95, Iy: 276, Iz: 98.1, Iu: 317, Iv: 56.8, iy: 3.8, iz: 2.26, iu: 4.07, iv: 1.72, Wely: 34.1, Welz: 16.2, tana: 0.435, It: 6.87} },
+  "L 120x80x8": { h: 120, b: 80, t: 8, r1: 11, r2: 5.5, cat: {A: 15.5, ez: 3.83, ey: 1.87, Iy: 226, Iz: 80.8, Iu: 260, Iv: 46.6, iy: 3.82, iz: 2.28, iu: 4.1, iv: 1.74, Wely: 27.6, Welz: 13.2, tana: 0.437, It: 3.62} },
+  "L 110x70x12": { h: 110, b: 70, t: 12, r1: 10, r2: 5, cat: {A: 20.3, ez: 3.77, ey: 1.79, Iy: 242, Iz: 75.5, Iu: 272, Iv: 45.2, iy: 3.5, iz: 1.9, iu: 3.66, iv: 1.49, Wely: 33.4, Welz: 14.5, tana: 0.392, It: 10.3} },
+  "L 110x70x10": { h: 110, b: 70, t: 10, r1: 10, r2: 5, cat: {A: 17.1, ez: 3.69, ey: 1.72, Iy: 207, Iz: 65.1, Iu: 233, Iv: 38.5, iy: 3.5, iz: 2, iu: 3.69, iv: 1.5, Wely: 28.3, Welz: 12.3, tana: 0.396, It: 6.11} },
+  "L 100x65x12": { h: 100, b: 65, t: 12, r1: 10, r2: 5, cat: {A: 18.5, ez: 3.44, ey: 1.71, Iy: 180, Iz: 59.1, Iu: 203, Iv: 35.2, iy: 3.1, iz: 1.8, iu: 3.32, iv: 1.38, Wely: 27.4, Welz: 12.3, tana: 0.406, It: 9.47} },
+  "L 100x65x11": { h: 100, b: 65, t: 11, r1: 10, r2: 5, cat: {A: 17, ez: 3.4, ey: 1.67, Iy: 167, Iz: 55.1, Iu: 189, Iv: 32.6, iy: 3.1, iz: 1.8, iu: 3.33, iv: 1.38, Wely: 25.3, Welz: 11.4, tana: 0.408, It: 7.38} },
+  "L 100x65x10": { h: 100, b: 65, t: 10, r1: 10, r2: 5, cat: {A: 15.6, ez: 3.36, ey: 1.63, Iy: 154, Iz: 51, Iu: 175, Iv: 30.1, iy: 3.14, iz: 1.81, iu: 3.35, iv: 1.39, Wely: 23.2, Welz: 10.5, tana: 0.41, It: 5.61} },
+  "L 100x65x9": { h: 100, b: 65, t: 9, r1: 10, r2: 5, cat: {A: 14.1, ez: 3.32, ey: 1.59, Iy: 141, Iz: 46.7, Iu: 160, Iv: 27.4, iy: 3.2, iz: 1.82, iu: 3.36, iv: 1.39, Wely: 21, Welz: 9.52, tana: 0.412, It: 4.15} },
+  "L 100x65x8": { h: 100, b: 65, t: 8, r1: 10, r2: 5, cat: {A: 12.7, ez: 3.27, ey: 1.55, Iy: 127, Iz: 42.2, Iu: 144, Iv: 24.8, iy: 3.16, iz: 1.83, iu: 3.37, iv: 1.4, Wely: 18.9, Welz: 8.54, tana: 0.413, It: 2.96} },
+  "L 100x65x7": { h: 100, b: 65, t: 7, r1: 10, r2: 5, cat: {A: 11.2, ez: 3.23, ey: 1.51, Iy: 113, Iz: 37.6, Iu: 128, Iv: 22, iy: 3.17, iz: 1.83, iu: 3.39, iv: 1.4, Wely: 16.6, Welz: 7.53, tana: 0.415, It: 2.02} },
 };

@@ -43,7 +43,7 @@ export function proprietaL({ h, b, t, r1, r2 = 0 }) {
   const Iy = s.Ixx - s.A * ez * ez, Iz = s.Iyy - s.A * ey * ey, Iyz = s.Ixy - s.A * ey * ez;
   const m = (Iy + Iz) / 2, R = Math.hypot((Iy - Iz) / 2, Iyz);
   const Iu = m + R, Iv = m - R;
-  return { A: s.A, ey, ez, Iy, Iz, Iyz, Iu, Iv, iy: Math.sqrt(Iy / s.A), iz: Math.sqrt(Iz / s.A), iu: Math.sqrt(Iu / s.A), iv: Math.sqrt(Iv / s.A),
+  return { A: s.A, ey, ez, Iy, Iz, Iyz, Iu, Iv, tana: Math.abs(Iyz) / (Iu - Iz), iy: Math.sqrt(Iy / s.A), iz: Math.sqrt(Iz / s.A), iu: Math.sqrt(Iu / s.A), iv: Math.sqrt(Iv / s.A),
     Wely: Iy / (h - ez), Welz: Iz / (b - ey) };
 }
 
@@ -57,13 +57,13 @@ export function nomeAngolare(testo) {
 }
 /**
  * Angolare dall'archivio, con i valori di catalogo usati nelle verifiche (A, I, i in mm). La geometria li conferma entro
- * l'1 % circa; dove differiscono, il catalogo dà Iv un po' minore, quindi resta a favore di sicurezza (vedi prova_angolari.ts).
+ * l'1 % circa (i raggi d'inerzia si ricavano da I e A: alcuni stampati nella fonte sono arrotondati male); dove differiscono, il catalogo dà Iv un po' minore, quindi resta a favore di sicurezza (vedi prova_angolari.ts).
  */
 export function angolare(testo) {
   const q = nomeAngolare(testo), p = q && CATALOGO_ANGOLARI[q.nome];
-  if (!p) throw new Error(`Angolare ${testo} non in archivio: scrivi come L 100x10 (lati uguali da 20 a 300 mm).`);
+  if (!p) throw new Error(`Angolare ${testo} non in archivio: scrivi come L 100x10 (lati uguali, da 20 a 300 mm) o L 120x80x10 (lati disuguali, ala lunga per prima).`);
   const c = p.cat;
-  return { nome: q.nome, ...p, A: c.A * 100, e: c.e * 10, Iy: c.Iy * 1e4, Iu: c.Iu * 1e4, Iv: c.Iv * 1e4, iy: c.iy * 10, iu: c.iu * 10, iv: c.iv * 10, Wely: c.Wely * 1e3 };
+  return { nome: q.nome, ...p, A: c.A * 100, e: (c.e ?? c.ez) * 10, Iy: c.Iy * 1e4, Iz: (c.Iz ?? c.Iy) * 1e4, Iu: c.Iu * 1e4, Iv: c.Iv * 1e4, iy: Math.sqrt(c.Iy / c.A) * 10, iz: Math.sqrt((c.Iz ?? c.Iy) / c.A) * 10, iu: Math.sqrt(c.Iu / c.A) * 10, iv: Math.sqrt(c.Iv / c.A) * 10, Wely: c.Wely * 1e3, Welz: (c.Welz ?? c.Wely) * 1e3 };
 }
 
 /** Classe in compressione (Tab. 4.2.V): classe 3 se h/t ≤ 15ε e (b + h)/2t ≤ 11,5ε, altrimenti 4. */
@@ -107,6 +107,7 @@ export function astaAngolare({ profilo: nome, acciaio: acc = "S275", NEd = 0, ME
     passi.push(passo("Trazione, sezione lorda", `Npl,Rd = A fyk / γM0 = ${f(p.A, 0)} × ${fy} / 1,05 = ${f(Npl, 1)} kN`, `${NTC} [4.2.6]`));
     let Nu = Infinity;
     if (bulloni > 0) {
+      if (p.h !== p.b) throw new Error(`${p.nome}: per gli angolari a lati disuguali bullonati su un'ala la riduzione dell'area non è nelle fonti disponibili (Bernuzzi, pag. 143, tratta l'angolare senza distinguere le ali): verifica non eseguita.`);
       if (!(d0 > 0)) throw new Error("Collegamento bullonato: scrivi il diametro del foro d0 [mm].");
       if (bulloni === 1) {
         if (!(e2 > 0)) throw new Error("Un solo bullone: scrivi e2, distanza dell'asse del foro dal bordo dell'ala [mm].");
