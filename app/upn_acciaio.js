@@ -4,6 +4,7 @@
 // La sezione ha un solo asse di simmetria: centro di taglio e baricentro non coincidono e l'asta compressa può sbandare e torcersi insieme.
 // Carichi critici torsionale e flesso-torsionale: Bernuzzi, «Progetto e verifica delle strutture in acciaio», (7.31)-(7.32), pag. 189.
 // Unità: mm, mm², N/mm²; momenti in kNm, forze in kN. Funzioni pure, provate in strumenti/prova_upn.ts.
+import { torsioneMista, puntiU } from "./torsione_mista.js";
 import { acciaioCarpenteria, limitiInterna, chi, ALFA_CURVE, GAMMA, E, G } from "./verifiche_acciaio.js";
 import { CATALOGO_UPN } from "./profili_upn.js";
 
@@ -79,10 +80,11 @@ export function carichiCritici(p, L) {
 
 /**
  * Asta con profilo UPN. NEd > 0 compressione; MEd attorno all'asse forte y (di simmetria), Mz attorno a z; L0 [m] lunghezza d'inflessione,
- * la stessa per i due assi e per la torsione; Llt [m] distanza fra i ritegni torsionali; Tt [kNm] torsione uniforme.
+ * la stessa per i due assi e per la torsione; Llt [m] distanza fra i ritegni torsionali; Tt [kNm] momento torcente;
+ * schemaT e Lt [m]: schema e luce per la torsione con ingobbamento impedito (torsione_mista.js); senza schema l'ingobbamento è libero.
  * Resistenza a flessione in campo elastico: i cataloghi danno Wpl,y valido solo se la torsione è impedita (profili accoppiati).
  */
-export function astaUPN({ profilo: nome, acciaio: acc = "S275", NEd = 0, MEd = 0, Mz = 0, VEd = 0, Tt = 0, L0 = 0, Llt = 0, fori = 0, d0 = 0 }) {
+export function astaUPN({ profilo: nome, acciaio: acc = "S275", NEd = 0, MEd = 0, Mz = 0, VEd = 0, Tt = 0, L0 = 0, Llt = 0, fori = 0, d0 = 0, schemaT = "", Lt = 0 }) {
   const p = profiloUPN(nome), cl = classificaUPN(p, acc, { NEd, MEd }), a = cl.acciaio, fy = a.fyk, g0 = GAMMA.M0, g1 = GAMMA.M1;
   if (cl.classe === 4) throw new Error(`${p.nome} in ${acc} è di classe 4: serve la sezione efficace, non disponibile.`);
   const N = Math.abs(NEd), M = Math.abs(MEd), mz = Math.abs(Mz), V = Math.abs(VEd), T = Math.abs(Tt), fd = fy / g0, taud = fd / Math.sqrt(3);
@@ -96,13 +98,15 @@ export function astaUPN({ profilo: nome, acciaio: acc = "S275", NEd = 0, MEd = 0
   const uso = [N / Npl];
   let torsione = null, Vr = Vc;
   if (T) {
-    const tau = T * 1e6 * Math.max(p.tf, p.tw) / p.It, rid = 1 - tau / (1.25 * taud);
-    Vr = rid > 0 ? Vc * Math.sqrt(rid) : 0;
-    torsione = { tau, It: p.It, Vpl: Vc, VplT: Vr, sfruttamento: tau / taud, passi: [
-      passo("Tensione da torsione uniforme", `τt = Tt t/It = ${f(T)}·10⁶ × ${f(p.tf, 1)} / ${f(p.It / 1e4)}·10⁴ = ${f(tau, 1)} N/mm² ≤ fyk/(√3 γM0) = ${f(taud, 1)} → ${f(tau / taud, 3)}`, `Bernuzzi, (6.4c); ${NTC} [4.2.4], [4.2.28]`),
-      passo("Taglio ridotto dalla torsione", `Vpl,T,Rd = Vpl,Rd √(1 − τt/(1,25 fyk/(√3 γM0))) = ${f(Vr, 1)} kN (torsione da ingobbamento nulla)`, "Bernuzzi, (8.34b)")] };
+    const punti = puntiU(p), mista = schemaT ? torsioneMista({ p, punti, fyk: fy, gM0: g0, E, G, schema: schemaT, Tt, Lt, N: NEd, My: MEd, Mz, V: VEd }) : null;
+    const Tu = mista ? mista.Ttmax : T, tau = Tu * 1e6 * Math.max(p.tf, p.tw) / p.It, rid = 1 - tau / (1.25 * taud);
+    const tauW = mista ? mista.Twmax * 1e6 * Math.max(...punti.map((q) => q.Sw / q.t)) / p.Iw : 0;                       // τw massima della sezione
+    Vr = rid > 0 ? Vc * Math.max(0, Math.sqrt(rid) - tauW / taud) : 0;
+    torsione = { tau, tauW, mista, It: p.It, Vpl: Vc, VplT: Vr, sfruttamento: Math.max(tau / taud, mista?.sfruttamento ?? 0), passi: [...(mista?.passi ?? []),
+      passo("Tensione da torsione uniforme", `τt = Tt t/It = ${f(Tu, 3)}·10⁶ × ${f(p.tf, 1)} / ${f(p.It / 1e4)}·10⁴ = ${f(tau, 1)} N/mm² ≤ fyk/(√3 γM0) = ${f(taud, 1)} → ${f(tau / taud, 3)}`, `Bernuzzi, (6.4c); ${NTC} [4.2.4], [4.2.28]`),
+      passo("Taglio ridotto dalla torsione", `Vpl,T,Rd = Vpl,Rd [√(1 − τt/(1,25 fyk/(√3 γM0))) − τw/(fyk/(√3 γM0))] = ${f(Vr, 1)} kN (${mista ? `τw = ${f(tauW, 1)} N/mm², la massima della sezione` : "ingobbamento libero, τw = 0"})`, "Bernuzzi, (8.34b)")] };
     uso.push(tau / taud);
-    avvisi.push("Torsione: solo la parte uniforme (ingobbamento libero); se le estremità impediscono l'ingobbamento serve anche Tw,Ed [4.2.29], non ancora calcolata.");
+    if (mista) avvisi.push(...mista.avvisi); else avvisi.push("Torsione: solo la parte uniforme (ingobbamento libero in tutta l'asta); se un vincolo o il carico impedisce l'ingobbamento scegli lo schema di torsione e si calcola anche Tw,Ed [4.2.29].");
   }
   if (V) {
     uso.push(Vr > 0 ? V / Vr : Infinity);

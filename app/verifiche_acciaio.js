@@ -4,6 +4,7 @@
 // Unità: mm, mm², N/mm²; momenti in kNm, forze in kN. Funzioni pure, provate in strumenti/prova_verifiche.ts.
 import { CATALOGO_PROFILI } from "./profili_catalogo.js";
 
+import { torsioneMista, puntiI } from "./torsione_mista.js";
 const NTC = "NTC 2018";
 const f = (v, d = 2) => Number(v).toLocaleString("it-IT", { maximumFractionDigits: d });
 const passo = (cosa, formula, fonte = "") => ({ cosa, formula, fonte });
@@ -251,7 +252,7 @@ export function flessioneBiassiale(nome, acc, { NEd = 0, My = 0, Mz = 0 }) {
  * Torsione uniforme di un profilo a I (§4.2.4.1.2.5, [4.2.28]-[4.2.29]): la norma non dà TRd, si usa quanto riportato da Bernuzzi
  * (op. cit.): τt,max = Tt t/It nel piatto più spesso (6.4c, pag. 152), verifica elastica col criterio [4.2.4] con σ = 0,
  * τt ≤ fyk/(√3 γM0); con il taglio, Vpl,T,Rd = Vpl,Rd √(1 − τt,Ed/(1,25 fyk/(√3 γM0))) (8.34a, pag. 216, che è anche la [4.2.24] delle NTC), con τt massimo, a favore
- * di sicurezza. Tt in kNm, VEd in kN. La torsione per ingobbamento impedito Tw,Ed non è calcolata: si assume ingobbamento libero.
+ * di sicurezza. Tt in kNm, VEd in kN. Qui l'ingobbamento è libero; con l'ingobbamento impedito vedi torsione_mista.js.
  */
 export function torsioneUniforme(nome, acc, { Tt, VEd = 0 }) {
   const p = profilo(nome), a = acciaioCarpenteria(acc, p.tf), fy = a.fyk, g0 = GAMMA.M0, { It } = torsionaliI(p);
@@ -260,7 +261,7 @@ export function torsioneUniforme(nome, acc, { Tt, VEd = 0 }) {
   const VplT = rid > 0 ? Vpl * Math.sqrt(rid) : 0, uT = tau / taud, uV = VEd ? Math.abs(VEd) / VplT : 0;
   return {
     tau, It, Vpl, VplT, sfruttamento: Math.max(uT, uV),
-    avvisi: ["Torsione: solo la parte uniforme (ingobbamento libero); se le estremità impediscono l'ingobbamento serve anche Tw,Ed [4.2.29], non ancora calcolata."],
+    avvisi: ["Torsione: solo la parte uniforme (ingobbamento libero in tutta l'asta); se un vincolo o il carico impedisce l'ingobbamento scegli lo schema di torsione e si calcola anche Tw,Ed [4.2.29]."],
     passi: [
       passo("Tensione da torsione uniforme", `τt = Tt t/It = ${f(Math.abs(Tt), 2)}·10⁶ × ${f(tmax, 1)} / ${f(It / 1e4, 2)}·10⁴ = ${f(tau, 1)} N/mm² ≤ fyk/(√3 γM0) = ${f(taud, 1)} → ${f(uT, 3)}`, `Bernuzzi, (6.4c); ${NTC} [4.2.4], [4.2.28]`),
       passo("Taglio ridotto dalla torsione", `Vpl,T,Rd = Vpl,Rd √(1 − τt/(1,25 fyk/(√3 γM0))) = ${f(Vpl, 1)} × √${f(Math.max(rid, 0), 4)} = ${f(VplT, 1)} kN${VEd ? `; VEd/Vpl,T,Rd = ${f(uV, 3)}` : ""}`, `${NTC} [4.2.24]; Bernuzzi, (8.34a)`),
@@ -405,13 +406,17 @@ export function pressoInflessa(nome, acc, { NEd, MEd = 0, Mz = 0, Ma, Mb, L0y, L
 
 const CLASSIFICA = new Set(["Acciaio", "Anima", "Ali", "Classe della sezione"]);
 /** Asta in acciaio completa: resistenza della sezione e, se compressa con L0 dato, instabilità. Sfruttamento = il maggiore. */
-export function astaAcciaio({ profilo: nome, acciaio: acc = "S275", NEd = 0, MEd = 0, Mz = 0, VEd = 0, L0 = 0, Llt = 0, fori = 0, d0 = 0, Tt = 0 }) {
+export function astaAcciaio({ profilo: nome, acciaio: acc = "S275", NEd = 0, MEd = 0, Mz = 0, VEd = 0, L0 = 0, Llt = 0, fori = 0, d0 = 0, Tt = 0, schemaT = "", Lt = 0 }) {
   const sez = resistenzaSezione(nome, acc, { NEd, MEd, VEd });
   const lt = MEd && Llt > 0 ? traveSvergolamento(nome, acc, { MEd, L: Llt }) : null;
   const inst = NEd > 0 && L0 > 0 ? astaCompressa(nome, acc, { NEd, L0y: L0 }) : null;
   const tr = NEd < 0 && fori > 0 ? trazioneForata(nome, acc, { NEd, fori, d0 }) : null;
   const pf = inst && (MEd || Mz) ? pressoInflessa(nome, acc, { NEd, MEd, Mz, L0y: L0, Llt }) : null;
-  const to = Tt ? torsioneUniforme(nome, acc, { Tt, VEd }) : null;
+  // con uno schema di torsione la parte uniforme è solo la quota Tt,Ed di [4.2.29]
+  const pt = Tt && schemaT ? { ...profilo(nome), ...torsionaliI(profilo(nome)) } : null;
+  const mista = pt ? torsioneMista({ p: pt, punti: puntiI(pt), A: sez.Aeff ?? pt.A, fyk: sez.acciaio.fyk, gM0: GAMMA.M0, E, G, schema: schemaT, Tt, Lt, N: NEd, My: MEd, Mz, V: VEd }) : null;
+  const uni = Tt ? torsioneUniforme(nome, acc, { Tt: mista ? mista.Ttmax : Tt, VEd }) : null;
+  const to = mista ? { ...uni, mista, sfruttamento: Math.max(uni.sfruttamento, mista.sfruttamento), passi: [...mista.passi, ...uni.passi], avvisi: mista.avvisi } : uni;
   const bi = Mz ? flessioneBiassiale(nome, acc, { NEd, My: MEd, Mz }) : null;
   const avvisi = [...sez.avvisi, ...(inst?.avvisi ?? []), ...(to?.avvisi ?? [])];
   if (Mz && Math.abs(VEd) > 0.5 * sez.Vc) avvisi.push("VEd oltre 0,5 Vc,Rd: la verifica biassiale non riduce i momenti per il taglio (§4.2.4.1.2.9).");
