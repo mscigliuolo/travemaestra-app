@@ -20,6 +20,7 @@ import { SCHEMI_TORSIONE } from "./torsione_mista.js";
 import { astaRettangolare, nomeRettangolare } from "./tubi_rettangolari.js";
 import { nomeSaldato } from "./saldati.js";
 import { creaVista3D, COLORI } from "./lavoro3d.js";
+import { schedaHtml } from "./scheda.js";
 
 const $ = (id) => document.getElementById(id);
 const NS = "http://www.w3.org/2000/svg";
@@ -133,6 +134,7 @@ const SCHEDE = {
     C("Travi c.a.", "verifica", "Flessione e taglio delle travi in c.a. (NTC 2018 §4.1): ferri e staffe proposti, sfruttamento e passi.", () => { stato.verifica = "ca"; vista(stato.attiva, "elementi"); }),
     C("Calcola telai", "calcola", "Calcola tutti i telai piani caso per caso e porta nelle verifiche l'inviluppo SLU, con i variabili a scacchiera.", () => { if (!stato.finestre.includes("elementi")) vista(stato.attiva, "elementi"); calcolaTelai(); }),
     C("Aste acciaio", "sezioni", "Classe, resistenza e instabilità dei profili in acciaio (NTC 2018 §4.2), con i passi.", () => { stato.verifica = "acciaio"; vista(stato.attiva, "elementi"); }),
+    C("Scheda", "relazione", "Scheda di verifica: tutti i risultati in un documento solo, con formula, numeri, articolo e pagina.", () => vista(stato.attiva, "scheda")),
     C("Travi legno", "legno", "La verifica di una trave in legno è nella Libreria.", () => { location.href = "libreria.html#legno"; }),
   ]]],
   Archivio: [["Archivi", [
@@ -142,6 +144,7 @@ const SCHEDE = {
     C("Aggiorna norme", "ripeti", "Controlla se ci sono norme nuove o aggiornate.", () => aggiornaNorme(true)),
   ]]],
   Elaborati: [["Elaborati", [
+    C("Scheda", "verifica", "Scheda di verifica del lavoro, da stampare o salvare in PDF dal browser.", () => vista(stato.attiva, "scheda")),
     C("Ferri", "ferri", "Armature, distinta e tavola: attività A.4-A.8.", PRESTO("Esecutivi delle armature"), { prossimo: true }),
     C("Relazione", "relazione", "Relazione di calcolo in PDF: attività 1.12.", PRESTO("Relazione in PDF"), { prossimo: true }),
     C("Grafici", "grafici", "I grafici si aprono nella pagina di calcolo, dopo il calcolo di un telaio.", () => vista(stato.attiva, "verifiche")),
@@ -229,7 +232,7 @@ function scrivi(testo) {
 }
 
 // --- finestre ---
-const VISTE = { pianta: "Pianta", "3d": "3D", modello: "Modello", verifiche: "Verifiche", elementi: "Elementi", studio: "Studio", norme: "Norme" };
+const VISTE = { pianta: "Pianta", "3d": "3D", modello: "Modello", verifiche: "Verifiche", elementi: "Elementi", scheda: "Scheda", studio: "Studio", norme: "Norme" };
 function chiudi3d() { for (const v of viste3d.values()) v.distruggi(); viste3d.clear(); }
 function vista(i, v) { if (stato.finestre[i] === "3d" && v !== "3d") { viste3d.get(i)?.distruggi(); viste3d.delete(i); } stato.finestre[i] = v; stato.attiva = i; aggiorna(); }
 function disegnaFinestre() {
@@ -250,7 +253,7 @@ function disegnaFinestre() {
       return;
     }
     try {
-      const contenuto = { pianta: vistaPianta, modello: vistaModello, verifiche: vistaVerifiche, elementi: vistaElementi, studio: vistaStudio, norme: vistaNorme }[v]();
+      const contenuto = { pianta: vistaPianta, modello: vistaModello, verifiche: vistaVerifiche, elementi: vistaElementi, scheda: vistaScheda, studio: vistaStudio, norme: vistaNorme }[v]();
       corpo.replaceChildren(contenuto);
     } catch (e) { corpo.replaceChildren(crea("p", { className: "testo-vista", textContent: e.message })); }
     piede.textContent = v === "pianta" ? `Pianta · ${pianoAttivo().nome}, quota ${fmt(pianoAttivo().quota)} m · strumento: ${stato.strumento}` : VISTE[v];
@@ -382,20 +385,26 @@ function climaVista(p) {
   return box;
 }
 /** Spostamenti laterali dei telai con i limiti della Tab. 4.2.XIII. */
-function lateraliVista(p) {
-  const box = crea("div", {}, crea("h2", { textContent: "Spostamenti laterali" })), nota = (t) => box.append(crea("p", { className: "nota", textContent: t }));
-  const righe = calcoloValido(p) ? p.calcolo.spostamenti : null, tipo = P.tipoLaterale(p), lim = LIMITI_LATERALI[tipo];
-  if (!righe) { nota("Calcola i telai (scheda Acciaio o Cemento armato) per avere gli spostamenti orizzontali."); return box; }
-  const corpo = crea("tbody"), passi = [];
-  const riga = (telaio, cosa, x, v, l, u) => corpo.append(crea("tr", {}, ...[telaio, cosa, x.pilastro, fmt(v, 2), fmt(l, 2)].map((c) => crea("td", { textContent: c })), crea("td", {}, crea("span", { className: classeSfr(u), textContent: fmt(u, 3) })), crea("td", { textContent: x.su.join(", ") || "solo permanenti" })));
+/** Spostamenti laterali con limite e passi, una riga per piano e una per la sommità; null se il calcolo non vale. */
+function righeLaterali(p) {
+  const righe = calcoloValido(p) ? p.calcolo.spostamenti : null, tipo = P.tipoLaterale(p), fuori = [];
+  if (!righe) return null;
   for (const t of righe) {
     for (const x of t.piani) {
       const v = verificaLaterale({ d: x.d, h: x.h, tipo }), nome = P.piano(p, x.piano).nome;
-      riga(t.telaio, `δ, ${nome}`, x, x.d, v.limd, v.sfruttamento); passi.push([`${t.telaio}, ${nome} (${x.pilastro})`, v.passi]);
+      fuori.push({ telaio: t.telaio, cosa: `δ, ${nome}`, luogo: nome, x, valore: x.d, limite: v.limd, sfruttamento: v.sfruttamento, passi: v.passi });
     }
     const s = t.sommita, v = verificaLaterale({ d: 0, h: s.H, D: s.D, H: s.H, tipo });
-    if (v.limD) { riga(t.telaio, "Δ, sommità", s, s.D, v.limD, v.sfruttamento); passi.push([`${t.telaio}, sommità (${s.pilastro})`, v.passi.slice(1)]); }
+    if (v.limD) fuori.push({ telaio: t.telaio, cosa: "Δ, sommità", luogo: "sommità", x: s, valore: s.D, limite: v.limD, sfruttamento: v.sfruttamento, passi: v.passi.slice(1) });
   }
+  return fuori;
+}
+function lateraliVista(p) {
+  const box = crea("div", {}, crea("h2", { textContent: "Spostamenti laterali" })), nota = (t) => box.append(crea("p", { className: "nota", textContent: t }));
+  const righe = righeLaterali(p), lim = LIMITI_LATERALI[P.tipoLaterale(p)];
+  if (!righe) { nota("Calcola i telai (scheda Acciaio o Cemento armato) per avere gli spostamenti orizzontali."); return box; }
+  const corpo = crea("tbody"), passi = righe.map((r) => [`${r.telaio}, ${r.luogo} (${r.x.pilastro})`, r.passi]);
+  for (const r of righe) corpo.append(crea("tr", {}, ...[r.telaio, r.cosa, r.x.pilastro, fmt(r.valore, 2), fmt(r.limite, 2)].map((c) => crea("td", { textContent: c })), crea("td", {}, crea("span", { className: classeSfr(r.sfruttamento), textContent: fmt(r.sfruttamento, 3) })), crea("td", { textContent: r.x.su.join(", ") || "solo permanenti" })));
   const t = crea("table", { innerHTML: `<caption>${esc(lim.nome)}: δ ≤ h/${lim.d}${lim.D ? `, Δ ≤ H/${lim.D}` : ""} (NTC 2018 Tab. 4.2.XIII)</caption><thead><tr><th>Telaio</th><th>Spostamento</th><th>Pilastro</th><th>Valore [mm]</th><th>Limite [mm]</th><th>Sfruttamento</th><th>Variabili che lo aumentano</th></tr></thead>` });
   t.append(corpo); box.append(t, crea("details", { innerHTML: `<summary>Passi degli spostamenti laterali</summary>${passiHtml({ gruppi: passi, avvisi: [] })}` }));
   if (!P.ventoProgetto(p)) nota("Nel lavoro non c'è il vento: questi spostamenti vengono solo dai carichi verticali. Scegli la zona di vento per la verifica con le azioni orizzontali.");
@@ -703,6 +712,55 @@ function riduzioni(p, a) {
   const cat = new Set(p.solai.filter((s) => s.q > 0 && sopra.some((x) => x.id === s.piano)).map((s) => s.categoria || base));
   return p.piani.length > 3 && cat.size === 1 && sopra.length > 2 ? `<li>${esc(riduzionePiani([...cat][0], sopra.length).passi[0].formula)}: riduzione ammessa per ${sopra.length} piani caricati (NTC 2018 [3.1.2]). Il calcolo non la applica, a favore di sicurezza.</li>` : "";
 }
+// --- scheda di verifica: raccoglie i risultati delle altre viste, senza rifare conti propri ---
+function datiScheda(p) {
+  const valido = calcoloValido(p), voci = [], allegati = [];
+  for (const [lista, tipo] of [[p.travi, "Travi"], [p.pilastri, "Pilastri"]]) for (const e of lista) {
+    const mat = e.materiale ?? "ca", voce = { nome: e.id, gruppo: `${tipo} in ${{ ca: "c.a.", acciaio: "acciaio", legno: "legno" }[mat] ?? mat}` };
+    try {
+      voce.sezione = P.sezioneElemento(p, e).nome;
+      const v = verificaElemento(p, e, valido);
+      if (v) Object.assign(voce, v, { figura: v.html?.() });
+      else voce.errore = mat === "legno" ? "la verifica del legno è nella Libreria" : "mancano le sollecitazioni: calcola i telai o scrivile a mano";
+    } catch (x) { voce.errore = x.message; }
+    voci.push(voce);
+  }
+  for (const r of righeLaterali(p) ?? []) voci.push({ nome: `${r.telaio}, ${r.luogo}`, gruppo: "Spostamenti laterali", sezione: r.x.pilastro, riassunto: `${fmt(r.valore, 2)} mm (limite ${fmt(r.limite, 2)})`,
+    sfruttamento: r.sfruttamento, dettaglio: `Variabili che lo aumentano: ${r.x.su.join(", ") || "nessuno, solo permanenti"}`, gruppi: [["Spostamento e limite", r.passi]], avvisi: [] });
+  if (p.norma === "NTC 2018") {
+    if (p.solai.length) allegati.push({ titolo: "Combinazioni delle azioni", gruppi: [["Combinazioni (NTC 2018 §2.5.3)", P.combinazioniProgetto(p).map((c) => ({ cosa: `${c.nome}${c.dominante ? `, dominante ${c.dominante}` : ""}`, formula: c.testo, fonte: c.rif }))]] });
+    for (const [titolo, f] of [["Neve", () => { const n = P.neveProgetto(p); return n && [["Neve", n]]; }], ["Vento", () => { const v = P.ventoProgetto(p); return v && ["x", "y"].filter((d) => v[d]).map((d) => [`Vento in direzione ${d}`, v[d]]); }]]) {
+      try { for (const [t, x] of f() ?? []) allegati.push({ titolo: t, gruppi: [[t, x.passi]], avvisi: x.avvisi }); } catch (x) { allegati.push({ titolo, gruppi: [], avvisi: [x.message] }); }
+    }
+  }
+  const avvisi = [];
+  if (!valido) avvisi.push(p.calcolo ? "Il calcolo dei telai non corrisponde più al lavoro: qui valgono solo le sollecitazioni scritte a mano. Ricalcola i telai." : "Telai non ancora calcolati: qui valgono solo le sollecitazioni scritte a mano.");
+  if (p.norma !== "NTC 2018") avvisi.push(`Il lavoro è in ${p.norma}, ma le verifiche degli elementi seguono le NTC 2018.`);
+  const usa = (m) => [...p.travi, ...p.pilastri].some((e) => (e.materiale ?? "ca") === m), es = P.esercizioDi(p);
+  return {
+    titolo: p.titolo, data: new Date().toLocaleDateString("it-IT"), avvisi, voci, allegati,
+    dati: [["Norma", p.norma], ...(usa("ca") ? [["Calcestruzzo e acciaio per c.a.", `${p.cls}, ${p.acciaio}`], ["Condizioni ambientali", es.ambiente]] : []), ...(usa("acciaio") ? [["Acciaio da carpenteria", CARPENTERIA()]] : []), ["Combinazione di base", testoCombinazione(p)],
+      ["Solai", p.solai.map((s) => `${s.id}: ${carichiSolaio(s)}`).join("; ") || "nessuno"], ["Calcolo", valido ? `${P.telai(p).length} telai piani, inviluppo delle combinazioni` : "non valido o non eseguito"]],
+    limiti: ["Azione sismica: le combinazioni sismiche non sono ancora calcolate.", "Solai, fondazioni, nodi trave-pilastro e unioni.", "Comportamento spaziale: i telai sono piani, senza la ripartizione del solaio rigido e senza la torsione della pianta.", "Effetti del secondo ordine dell'intero telaio (P-Δ): sono considerati solo nei singoli pilastri, dove i passi lo dicono.", "Resistenza al fuoco e durabilità, salvo le voci riportate nei passi."],
+  };
+}
+function vistaScheda() {
+  const box = crea("div", { className: "testo-vista scheda" });
+  box.innerHTML = schedaHtml(datiScheda(stato.p));
+  const apri = (si) => box.querySelectorAll("details").forEach((x) => { x.open = si; });
+  box.prepend(crea("div", { className: "scheda-comandi" },
+    crea("button", { className: "primario", textContent: "Stampa o salva in PDF", onclick: () => window.print() }),
+    ...(calcoloValido(stato.p) || !P.telai(stato.p).length ? [] : [crea("button", { textContent: "Calcola i telai", onclick: calcolaTelai })]),
+    crea("button", { textContent: "Apri tutto", onclick: () => apri(true) }), crea("button", { textContent: "Chiudi tutto", onclick: () => apri(false) })));
+  return box;
+}
+// In stampa esce solo la scheda, intera e con i passi aperti: si copia fuori dalle finestre, che hanno altezza fissa.
+addEventListener("beforeprint", () => {
+  const s = document.querySelector(".scheda"); if (!s) return;
+  const copia = s.cloneNode(true); copia.id = "stampa"; copia.querySelector(".scheda-comandi")?.remove(); copia.querySelectorAll("details").forEach((x) => { x.open = true; });
+  document.body.append(copia); document.body.classList.add("con-stampa");
+});
+addEventListener("afterprint", () => { document.getElementById("stampa")?.remove(); document.body.classList.remove("con-stampa"); });
 function vistaStudio() {
   const box = crea("div", { className: "testo-vista" }), p = stato.p, id = stato.sel;
   if (!id) { box.innerHTML = "<h2>Studio</h2><p>Seleziona un elemento nella pianta, nel 3D o nel modello: qui compaiono i passi che portano ai suoi numeri.</p>"; return box; }
