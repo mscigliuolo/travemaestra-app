@@ -13,6 +13,7 @@ import { CATALOGO_ANGOLARI } from "./profili_angolari.js";
 import { CATALOGO_UPN } from "./profili_upn.js";
 import { nomeRettangolare, proprietaRettangolare } from "./tubi_rettangolari.js";
 import { nomeSaldato, proprietaSaldato } from "./saldati.js";
+import { caricoNeve, categoriaEsposizione, ventoEdificio } from "./azioni.js";
 
 const TOLL = 1e-6;
 const arrot = (v) => Math.round(v * 1e6) / 1e6;
@@ -100,11 +101,11 @@ export function periodoRiferimento({ tipo = 2, VN = null, classe = "II" } = {}) 
 /** Dati generali del lavoro, come escono dalla procedura guidata. */
 export function nuovoProgetto({ titolo = "Nuovo lavoro", norma = "NTC 2018", cls = "C25/30", acciaio = "B450C",
   sito = { nome: "", lat: null, lon: null, quota: 0, nord: 0, crs: "EPSG:6707", est: 0, nordM: 0 },
-  combinazione = { G: 1.3, Q: 1.5 }, uso = { tipo: 2, VN: 50, classe: "II" }, legno = "GL24h", carpenteria = "S275", esercizio = ESERCIZIO_BASE } = {}) {
+  combinazione = { G: 1.3, Q: 1.5 }, uso = { tipo: 2, VN: 50, classe: "II" }, legno = "GL24h", carpenteria = "S275", esercizio = ESERCIZIO_BASE, clima = null } = {}) {
   calcestruzzo(cls);   // controlla che la classe esista
   periodoRiferimento(uso); combinazioniEsercizio(esercizio.categoria);
   return {
-    titolo, norma, cls, acciaio, legno, carpenteria, sito: { ...sito }, combinazione: { ...combinazione }, uso: { ...uso }, esercizio: { ...esercizio },
+    titolo, norma, cls, acciaio, legno, carpenteria, sito: { ...sito }, combinazione: { ...combinazione }, uso: { ...uso }, esercizio: { ...esercizio }, ...(clima ? { clima } : {}),
     piani: [{ id: "P0", nome: "Fondazione", quota: 0 }],
     fili: [], pilastri: [], travi: [], solai: [], contatore: 1,
   };
@@ -226,6 +227,7 @@ export function coefficientiG2(p) {
 export function azioniProgetto(p) {
   const base = esercizioDi(p).categoria, id = new Set();
   for (const s of p.solai) for (const c of Object.keys(variabiliSolaio(p, s))) id.add(c);
+  if (haVento(p)) id.add("vento");
   return [...id].sort((a, b) => ordineAzioni.indexOf(a) - ordineAzioni.indexOf(b)).map((k) => ({ id: k, tipo: k || base }));
 }
 const ordineAzioni = ["", ...Object.keys(AZIONI)];
@@ -235,7 +237,73 @@ function variabiliSolaio(p, s) {
   if (s.neve > 0) out[(p.sito?.quota ?? 0) > 1000 ? "neveAlta" : "neve"] = s.neve;
   return out;
 }
-const combinaSLU = (p, azioni) => p.norma === "NTC 2018" ? combinazioniVariabili("fondamentale", azioni, p.combinazione.Q)
+// --- neve e vento (app/azioni.js) dai dati del sito: p.clima = { neve: { zona, esposizione, falde, trattenuta }, vento: { zona, classe, costa, categoria } } ---
+/** I quattro versi del vento: sono casi di carico che si escludono a vicenda. */
+export const VERSI_VENTO = { ventoXp: { dir: "x", segno: 1, nome: "vento +x" }, ventoXm: { dir: "x", segno: -1, nome: "vento −x" }, ventoYp: { dir: "y", segno: 1, nome: "vento +y" }, ventoYm: { dir: "y", segno: -1, nome: "vento −y" } };
+const haVento = (p) => p.norma === "NTC 2018" && p.clima?.vento != null;
+/** Ogni combinazione con il vento diventa quattro, una per verso (gli altri tre a zero). */
+function versiVento(combi) {
+  const versi = Object.keys(VERSI_VENTO);
+  return combi.flatMap((c) => {
+    if (c.k.vento == null) return [c];
+    const { vento, ...k } = c.k, zero = Object.fromEntries(versi.map((v) => [v, 0]));
+    return vento === 0 ? [{ ...c, k: { ...k, ...zero } }] : versi.map((v) => ({ ...c, verso: v, k: { ...k, ...zero, [v]: vento } }));
+  });
+}
+/** Carico neve in copertura dai dati del sito (§3.4); null se la zona non è scelta. */
+export const neveProgetto = (p) => p.norma === "NTC 2018" && p.clima?.neve ? caricoNeve({ ...p.clima.neve, quota: p.sito?.quota ?? 0 }) : null;
+/** Solai di copertura: quelli non coperti per intero dai solai di un piano più alto. */
+export function solaiCopertura(p) {
+  const quota = (s) => piano(p, s.piano).quota, lato = (a0, a1, b0, b1) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
+  return p.solai.filter((s) => !p.piani.some((q) => q.quota > quota(s) + TOLL
+    && p.solai.filter((t) => t.piano === q.id).reduce((A, t) => A + lato(s.x0, s.x1, t.x0, t.x1) * lato(s.y0, s.y1, t.y0, t.y1), 0) >= (s.x1 - s.x0) * (s.y1 - s.y0) - TOLL));
+}
+/** Scrive la neve calcolata nei solai di copertura; restituisce i solai cambiati e il valore [kN/m²]. */
+export function applicaNeve(p) {
+  const n = neveProgetto(p) ?? errore("Scegli prima la zona di neve nelle Preferenze, scheda Neve e vento."), qs = Math.round(n.qs * 1000) / 1000, solai = solaiCopertura(p);
+  if (!solai.length) errore("Non ci sono solai di copertura.");
+  for (const s of solai) { if (qs > 0) s.neve = qs; else delete s.neve; }
+  return { qs, solai: solai.map((s) => s.id) };
+}
+/**
+ * Vento sull'edificio (§3.3) e forze sui telai piani. Ogni telaio parallelo al vento prende la facciata fino a metà della distanza dai telai vicini;
+ * a ogni solaio la pressione sopravento va sul nodo della facciata investita, la depressione sul nodo opposto. Mezzo interpiano terreno va in fondazione.
+ * Dimensioni fra gli assi dei fili; il suolo è alla quota del primo piano della lista (la fondazione).
+ * Restituisce { categoria, x, y, note }; x e y: ventoEdificio più b, d, h, forze = [{ telaio (valore), z, larghezza, a0, a1, Fsopra, Fsotto }] e totale [kN].
+ */
+export function ventoProgetto(p) {
+  if (!haVento(p)) return null;
+  const v = p.clima.vento, quota = p.sito?.quota ?? 0, categoria = v.categoria || categoriaEsposizione(v.zona, v.classe, v.costa, quota);
+  const m = modelloCalcolo(p), suolo = p.piani[0].quota, tutti = telai(p), out = { categoria, note: [] };
+  const quote = [...new Set(m.nodi.map((n) => arrot(n.z - suolo)))].filter((z) => z > TOLL).sort((a, b) => a - b);
+  if (!quote.length) return { ...out, note: ["Vento: disegna prima pilastri e travi."] };
+  const campo = (nn, c) => [Math.min(...nn.map((n) => n[c])), Math.max(...nn.map((n) => n[c]))];
+  // un nodo sta nel telaio se lo tocca un'asta tutta nel piano del telaio
+  const nelTelaio = (n, coord) => m.aste.some((a) => (a.i === n.id || a.j === n.id) && uguale(m.nodi[a.i - 1][coord], m.nodi[a.j - 1][coord]));
+  for (const [dir, coord] of [["x", "y"], ["y", "x"]]) {
+    const [b0, b1] = campo(m.nodi, coord), [d0, d1] = campo(m.nodi, dir), b = b1 - b0, d = d1 - d0, h = quote.at(-1);
+    if (!(b > TOLL && d > TOLL)) { out.note.push(`Vento in direzione ${dir}: la pianta non ha due dimensioni, manca la facciata da cui prendere il carico.`); continue; }
+    if (h > 5 * d) { out.note.push(`Vento in direzione ${dir}: h supera 5 volte la profondità, i coefficienti della Circolare non valgono: il carico non è calcolato.`); continue; }
+    const e = ventoEdificio({ zona: v.zona, quota, categoria, b, d, h, quote }), forze = [];
+    for (const pi of e.piani) {
+      const alPiano = m.nodi.filter((n) => uguale(n.z - suolo, pi.z));
+      const qui = tutti.filter((t) => t.direzione === dir).map((t) => ({ t, nn: alPiano.filter((n) => uguale(n[coord], t.valore) && nelTelaio(n, coord)) })).filter((x) => x.nn.length > 1);
+      if (!qui.length) { out.note.push(`Vento in direzione ${dir}: a ${arrot(pi.z)} m non ci sono telai che lo portino, il carico va perso.`); continue; }
+      const [q0, q1] = campo(alPiano, coord), [r0, r1] = campo(alPiano, dir);
+      if (![[q0, b0], [q1, b1], [r0, d0], [r1, d1]].every(([a, c]) => uguale(a, c))) out.note.push(`Vento in direzione ${dir}: a ${arrot(pi.z)} m la pianta è diversa da quella d'ingombro. I coefficienti valgono per edifici rettangolari regolari (Circ. §C3.3.8.1).`);
+      qui.forEach(({ t, nn }, i) => {
+        const da = i ? (qui[i - 1].t.valore + t.valore) / 2 : b0, a = i < qui.length - 1 ? (t.valore + qui[i + 1].t.valore) / 2 : b1, larghezza = a - da, [a0, a1] = campo(nn, dir);
+        forze.push({ telaio: t.valore, z: pi.z, quota: nn[0].z, larghezza, a0, a1, Fsopra: pi.pSopra * pi.fascia * larghezza, Fsotto: -pi.pSotto * pi.fascia * larghezza });
+      });
+    }
+    out[dir] = { ...e, b, d, h, forze, totale: forze.reduce((s, x) => s + x.Fsopra + x.Fsotto, 0) };
+    out.note.push(...e.avvisi);
+  }
+  out.note = [...new Set(out.note)];
+  return out;
+}
+
+const combinaSLU = (p, azioni) => p.norma === "NTC 2018" ? versiVento(combinazioniVariabili("fondamentale", azioni, p.combinazione.Q))
   : [{ dominante: null, k: Object.fromEntries(azioni.map((a) => [a.id, p.combinazione.Q])) }];
 /** Combinazioni [2.5.1]-[2.5.7] del lavoro, scritte per esteso (con i γ delle Preferenze). */
 export const combinazioniProgetto = (p) => elencoCombinazioni({ g2: p.solai.some((s) => s.g2 > 0), azioni: azioniProgetto(p),
@@ -253,7 +321,7 @@ const lunghezza = (m, a) => { const A = m.nodi[a.i - 1], B = m.nodi[a.j - 1]; re
  * e qc (variabili per azione) in kN/m con il conto. Se la norma non distingue G2, g2 finisce in g.
  */
 export function ripartizione(p) {
-  const out = new Map(p.travi.map((t) => [t.id, { g: 0, g2: 0, q: 0, qc: {}, conti: [] }])), separa = coefficientiG2(p) != null;
+  const out = new Map(p.travi.map((t) => [t.id, { g: 0, g2: 0, q: 0, qc: {}, area: 0, conti: [] }])), separa = coefficientiG2(p) != null;
   const note = [];
   for (const s of p.solai) {
     const luce = s.orditura === "x" ? s.x1 - s.x0 : s.y1 - s.y0, larghezza = luce / 2;
@@ -269,6 +337,7 @@ export function ripartizione(p) {
       trovate++;
       const r = out.get(t.id);
       const g2 = s.g2 ?? 0, neve = s.neve ?? 0;
+      if (s.q > 0) r.area += larghezza * Math.hypot(B.x - A.x, B.y - A.y);
       r.g += s.g * larghezza; r.q += s.q * larghezza + neve * larghezza;
       if (g2) r[separa ? "g2" : "g"] += g2 * larghezza;
       for (const [c, v] of Object.entries(variabiliSolaio(p, s))) r.qc[c] = (r.qc[c] ?? 0) + v * larghezza;
@@ -296,7 +365,7 @@ export function modelloCalcolo(p) {
   note.push(...noteSolai);
   for (const t of p.travi) {
     const { A, B, z } = estremi(p, t), r = carichi.get(t.id), sez = sezioneElemento(p, t), pp = sez.peso;
-    aste.push({ id: aste.length + 1, elemento: t.id, tipo: "trave", i: nodoDi(A, z).id, j: nodoDi(B, z).id, sez, g: pp + r.g, g2: r.g2, q: r.q, qc: r.qc,
+    aste.push({ id: aste.length + 1, elemento: t.id, tipo: "trave", i: nodoDi(A, z).id, j: nodoDi(B, z).id, sez, g: pp + r.g, g2: r.g2, q: r.q, qc: r.qc, area: r.area,
       conti: [`peso proprio (${MATERIALI[sez.materiale]}): ${sez.contoPeso}`, ...r.conti] });
   }
   // nodi di piano senza pilastro sotto né sopra: la trave appoggia su un'altra trave
@@ -352,18 +421,25 @@ export function scriptTelaio(p, { direzione, valore }, { combinazione = null, no
     if (a.g2) righe.push(`m.carico_distribuito(${a.elemento.toLowerCase()}, ${-arrot(a.g2)}, caso="G2")`);
     for (const [c, v] of Object.entries(a.qc)) if (v) righe.push(`m.carico_distribuito(${a.elemento.toLowerCase()}, ${-arrot(v)}, caso="${inviluppo ? casoQ(a.elemento, c) : "Q" + (c && "_" + c)}")`);
   }
-  const haG2 = aste.some((a) => a.g2), presenti = azioniProgetto(p).filter((z) => aste.some((a) => a.qc[z.id]));
+  const forzeVento = (ventoProgetto(p)?.[direzione]?.forze ?? []).filter((x) => uguale(x.telaio, valore)), versi = Object.keys(VERSI_VENTO).filter((k) => VERSI_VENTO[k].dir === direzione);
+  const casoVento = (k) => inviluppo ? casoQ("facciata", k) : "Q_" + k;
+  for (const k of versi) for (const x of forzeVento) {
+    const su = VERSI_VENTO[k].segno > 0, z = arrot(x.quota);   // con il vento verso + la facciata investita è quella con l'ascissa minore
+    righe.push(`m.forza_nodo((${arrot(su ? x.a0 : x.a1)}, ${z}), fx=${arrot((su ? 1 : -1) * x.Fsopra)}, caso="${casoVento(k)}")`, `m.forza_nodo((${arrot(su ? x.a1 : x.a0)}, ${z}), fx=${arrot((su ? 1 : -1) * x.Fsotto)}, caso="${casoVento(k)}")`);
+  }
+  const haG2 = aste.some((a) => a.g2), presenti = azioniProgetto(p).filter((z) => aste.some((a) => a.qc[z.id]) || (z.id === "vento" && forzeVento.length));
+  const idCasi = presenti.flatMap((z) => z.id === "vento" ? versi : [z.id]);
   if (haG2 || presenti.some((z) => z.id)) righe.splice(righe.findIndex((x) => x.startsWith("# Carichi:")) + 1, 0,
-    `# ${[...(haG2 ? ["G2 = permanenti non strutturali"] : []), ...presenti.filter((z) => z.id).map((z) => `suffisso _${z.id} = ${AZIONI[z.tipo].nome}`)].join("; ")}.`);
+    `# ${[...(haG2 ? ["G2 = permanenti non strutturali"] : []), ...presenti.filter((z) => z.id).map((z) => z.id === "vento" ? `suffissi _${versi.join(" e _")} = vento nei due versi (NTC 2018 §3.3), forze sui nodi di facciata` : `suffisso _${z.id} = ${AZIONI[z.tipo].nome}`)].join("; ")}.`);
   const base = new Set(aste.flatMap((a) => [a.i, a.j]).filter((id) => nodo(id).vincolo === "incastro"));
   if (!base.size) errore("Il telaio non tocca la fondazione: manca almeno un pilastro al primo piano.");
   for (const id of base) righe.push(`m.vincolo(${pt(nodo(id))}, "incastro")`);
   if (inviluppo) {
-    const casi = ["G", ...(haG2 ? ["G2"] : []), ...aste.flatMap((a) => Object.keys(a.qc).filter((k) => a.qc[k]).map((k) => casoQ(a.elemento, k)))], c = coefficientiInviluppo(p);
+    const casi = ["G", ...(haG2 ? ["G2"] : []), ...aste.flatMap((a) => Object.keys(a.qc).filter((k) => a.qc[k]).map((k) => casoQ(a.elemento, k))), ...(forzeVento.length ? versi.map(casoVento) : [])], c = coefficientiInviluppo(p);
     righe.push("", `# Inviluppo SLU (${c.rif}): ogni caso calcolato da solo, con coefficiente 1. La pagina combina in ogni sezione`,
       `# γG = ${c.G.join(" oppure ")} e γQ = ${c.Q} sulle sole travi il cui variabile peggiora l'effetto (disposizione a scacchiera).`,
       ...(haG2 ? [`# γG2 = ${c.G2.join(" oppure ")} sui permanenti non strutturali.`] : []),
-      ...(c.combi.length > 1 ? [`# Azioni variabili dominanti a turno: ${c.combi.map((k) => k.dominante).join(", ")}; le altre con ψ0 (Tab. 2.5.I).`] : []),
+      ...(c.combi.length > 1 ? [`# Azioni variabili dominanti a turno: ${[...new Set(c.combi.map((k) => k.dominante))].join(", ")}; le altre con ψ0 (Tab. 2.5.I).`] : []),
       "import json", `casi = ${JSON.stringify(casi)}`, "ris = {c: m.calcola({c: 1}) for c in casi}",
       `valori = {c: {a.nome: [[x, *ris[c].sollecitazioni(a, x), ris[c].spostamento(a, x)[1]] for x in (a.L * k / ${PARTI_INVILUPPO} for k in range(${PARTI_INVILUPPO + 1}))] for a in m.aste} for c in casi}`,
       'print("INVILUPPO " + json.dumps({"casi": valori, "equilibrio": {c: ris[c].errore_equilibrio for c in casi}}))');
@@ -372,7 +448,7 @@ export function scriptTelaio(p, { direzione, valore }, { combinazione = null, no
   }
   let altre = [];
   if (!combinazione) {
-    const g2 = coefficientiG2(p), [prima, ...resto] = combinaSLU(p, presenti).map((c) => ({ ...c, comb: { G: p.combinazione.G, ...(haG2 ? { G2: g2[0] } : {}), ...Object.fromEntries(presenti.map((z) => ["Q" + (z.id && "_" + z.id), c.k[z.id]])) } }));
+    const g2 = coefficientiG2(p), [prima, ...resto] = combinaSLU(p, presenti).filter((c) => !c.verso || versi.includes(c.verso)).map((c) => ({ ...c, comb: { G: p.combinazione.G, ...(haG2 ? { G2: g2[0] } : {}), ...Object.fromEntries(idCasi.map((z) => ["Q" + (z && "_" + z), c.k[z]])) } }));
     combinazione = prima.comb; altre = resto;
     if (resto.length) nome += `, dominante: ${prima.dominante}`;
   }
@@ -390,7 +466,7 @@ export const esercizioDi = (p) => ({ ...ESERCIZIO_BASE, ...(p.esercizio ?? {}) }
 /** Coefficienti delle tre combinazioni di esercizio [2.5.2]-[2.5.4] per l'inviluppo: G sempre 1, Q con ψ quando peggiora. */
 export function coefficientiEsercizio(p) {
   const c = combinazioniEsercizio(esercizioDi(p).categoria), azioni = azioniProgetto(p);
-  return Object.fromEntries(Object.entries(c).map(([k, v]) => [k, { G: [1], G2: [1], Q: v.Q, combi: combinazioniVariabili(k, azioni), rif: v.rif, parti: PARTI_INVILUPPO }]));
+  return Object.fromEntries(Object.entries(c).map(([k, v]) => [k, { G: [1], G2: [1], Q: v.Q, combi: versiVento(combinazioniVariabili(k, azioni)), rif: v.rif, parti: PARTI_INVILUPPO }]));
 }
 /**
  * Coefficienti dell'inviluppo SLU, NTC 2018 [2.5.1] e Tab. 2.6.I (colonna A1): G1 sfavorevole γG, favorevole 1,0; G2 1,5 o 0,8; Q favorevole 0.
@@ -398,7 +474,7 @@ export function coefficientiEsercizio(p) {
  */
 export function coefficientiInviluppo(p) {
   const { G, Q } = p.combinazione, azioni = azioniProgetto(p);
-  return { G: [G, 1], G2: coefficientiG2(p) ?? [G, 1], Q, combi: combinaSLU(p, azioni), frecce: combinazioniVariabili("rara", azioni),
+  return { G: [G, 1], G2: coefficientiG2(p) ?? [G, 1], Q, combi: combinaSLU(p, azioni), frecce: versiVento(combinazioniVariabili("rara", azioni)),
     rif: p.norma === "NTC 2018" ? "NTC 2018 [2.5.1], Tab. 2.6.I (colonna A1)" : `${norma(p.norma).rifComb}; permanenti favorevoli con 1,0`, parti: PARTI_INVILUPPO };
 }
 /**
@@ -409,7 +485,7 @@ const PARTI_INVILUPPO = 50;
 /** Nome del caso di carico variabile di una trave nello script dell'inviluppo: Q_T9, oppure Q_T9_H, Q_T9_neve per le altre azioni. */
 export const casoQ = (id, azione = "") => `Q_${id}${azione && "_" + azione}`;
 const azioneCaso = (c) => c.split("_")[2] ?? "";
-const nomeCaso = (c) => { const [, id, z] = c.split("_"); return z ? `${id} (${AZIONI[z]?.breve ?? z})` : id; };
+const nomeCaso = (c) => { const [, id, z] = c.split("_"); return z ? `${id} (${VERSI_VENTO[z]?.nome ?? AZIONI[z]?.breve ?? z})` : id; };
 /** Tutti i calcoli da fare: uno script per telaio, con un caso G e un caso Q per ogni trave caricata. */
 export function calcoliTelai(p) {
   return telai(p).map((tl) => ({ telaio: tl.nome, script: scriptTelaio(p, tl, { inviluppo: true }) }));

@@ -65,7 +65,18 @@
       <div class="due"><label>Latitudine [°] <input name="lat" type="number" step="any" placeholder="45,4064"></label><label>Longitudine [°] <input name="lon" type="number" step="any" placeholder="11,8768"></label></div>
       <div class="due"><label>Quota s.l.m. [m] <input name="quota" type="number" step="any" value="0"></label><label>Rotazione del nord [°] <input name="nord" type="number" step="any" value="0"></label></div>
       <label>Sistema di coordinate <select name="crs"><option value="EPSG:6707">RDN2008 / UTM 32N (EPSG:6707)</option><option value="EPSG:6708">RDN2008 / UTM 33N (EPSG:6708)</option><option value="EPSG:25832">ETRS89 / UTM 32N (EPSG:25832)</option><option value="EPSG:25833">ETRS89 / UTM 33N (EPSG:25833)</option><option value="EPSG:4326">WGS84 geografiche (EPSG:4326)</option></select></label>
-      <p class="nota">Le coordinate posizionano il modello quando si esporta in IFC, così si sovrappone al modello architettonico nei programmi BIM. Dal sito si ricaveranno sisma, vento e neve.</p>
+      <p class="nota">Le coordinate posizionano il modello quando si esporta in IFC, così si sovrappone al modello architettonico nei programmi BIM. La quota serve anche per neve e vento.</p>
+    </fieldset>
+    <fieldset data-scheda="Neve e vento" hidden>
+      <label>Zona di neve <select name="nZona"></select></label>
+      <p class="nota" id="pref-province"></p>
+      <div class="due"><label>Topografia per la neve <select name="nEsp"></select></label><label>Inclinazione delle falde [°] <input name="nFalde" value="0" title="Una falda, oppure due separate da punto e virgola"></label></div>
+      <label class="spunta"><input type="checkbox" name="nTratt" checked> Neve trattenuta da un parapetto o da una barriera (μ1 ≥ 0,8)</label>
+      <label>Zona di vento <select name="vZona"></select></label>
+      <div class="due"><label>Classe di rugosità <select name="vClasse"></select></label><label>Distanza dalla costa <select name="vCosta"></select></label></div>
+      <label>Categoria di esposizione <select name="vCat"></select></label>
+      <p class="nota" id="pref-clima" aria-live="polite"></p>
+      <p class="nota">NTC 2018 §3.3 e §3.4, coefficienti di pressione dalla Circolare 7/2019 §C3.3.8.1. La quota si scrive nella scheda Sito. Il vento va da solo nei telai; la neve si applica ai solai di copertura dalla vista Verifiche.</p>
     </fieldset>
     <fieldset data-scheda="Materiali" hidden>
       <label>Calcestruzzo <select name="cls"></select></label>

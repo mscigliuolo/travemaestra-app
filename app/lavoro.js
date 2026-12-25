@@ -7,6 +7,7 @@ import { NORME, norma, confrontaCombinazioni } from "./normative.js";
 import { icona } from "./icone.js";
 import { traveCA } from "./verifiche_ca.js";
 import { AZIONI, GAMMA } from "./combinazioni.js";
+import { CATEGORIE_ESPOSIZIONE, ESPOSIZIONE_NEVE, FASCE_COSTA, RUGOSITA, SOVRACCARICHI, ZONE_NEVE, ZONE_VENTO, caricoNeve, categoriaEsposizione, pressioneRiferimento, riduzioneArea, riduzionePiani } from "./azioni.js";
 import { esercizioTrave, CATEGORIE, AMBIENTI } from "./esercizio_ca.js";
 import { verificaFrecce, LIMITI_FRECCE } from "./deformabilita.js";
 import { pilastroCA, dominioMN, svgDominio } from "./verifiche_pilastri.js";
@@ -182,13 +183,14 @@ function disegnaRapidi() {
 
 // --- riga di comando ---
 const COMANDI = {
-  aiuto: () => Object.entries({ "piano Nome quota": "nuovo piano", "filo x,y": "filo fisso", "griglia xs ys": "fili a ogni incrocio", "pilastro F1 [30x30|HE 200 B]": "pilastro sul piano attivo", "trave F1 F2 [30x50|IPE 270]": "trave", "solaio F1 F5 [x|y] [g q g2 categoria neve]": "solaio, carichi in kN/m²", "attivo P1": "cambia piano attivo", "copia P1 P2": "copia a piani", "cancella ID": "elimina", "disciplina ca|acciaio|legno|misto": "materiale dei nuovi elementi", "norma NOME": "cambia norma", "telaio x 0": "calcola il telaio y = 0", "esempio · nuovo · annulla · ripeti": "" }).map(([c, d]) => `${c}${d ? "  → " + d : ""}`).join("\n"),
+  aiuto: () => Object.entries({ "piano Nome quota": "nuovo piano", "filo x,y": "filo fisso", "griglia xs ys": "fili a ogni incrocio", "pilastro F1 [30x30|HE 200 B]": "pilastro sul piano attivo", "trave F1 F2 [30x50|IPE 270]": "trave", "solaio F1 F5 [x|y] [g q g2 categoria neve]": "solaio, carichi in kN/m²", "neve": "applica la neve del sito ai solai di copertura", "attivo P1": "cambia piano attivo", "copia P1 P2": "copia a piani", "cancella ID": "elimina", "disciplina ca|acciaio|legno|misto": "materiale dei nuovi elementi", "norma NOME": "cambia norma", "telaio x 0": "calcola il telaio y = 0", "esempio · nuovo · annulla · ripeti": "" }).map(([c, d]) => `${c}${d ? "  → " + d : ""}`).join("\n"),
   piano: (a) => { const quota = numero(a.at(-1)); const pi = modifica((p) => P.aggiungiPiano(p, a.slice(0, -1).join(" "), quota)); if (pi) stato.piano = pi.id; return pi && `Piano ${pi.nome} a ${fmt(quota)} m.`; },
   filo: (a) => { const [x, y] = a.join(" ").split(/[,;\s]+/).map(numero); const f = modifica((p) => P.aggiungiFilo(p, x, y)); return f && `Filo ${f.id} in (${fmt(f.x)}; ${fmt(f.y)}).`; },
   griglia: (a) => { const n = modifica((p) => P.grigliaFili(p, lista(a[0]), lista(a[1] ?? "0")).length); return n && `${n} fili.`; },
   pilastro: (a) => { const e = modifica((p) => P.pilastro(p, a[0].toUpperCase(), pianoAttivo().id, sezione(a.slice(1).join(" "), nuovo("pilastro")))); return e && `Pilastro ${e.id}.`; },
   trave: (a) => { const e = modifica((p) => P.trave(p, a[0].toUpperCase(), a[1].toUpperCase(), pianoAttivo().id, sezione(a.slice(2).join(" "), nuovo("trave")))); return e && `Trave ${e.id}.`; },
   solaio: (a) => { const e = modifica((p) => P.solaio(p, a[0].toUpperCase(), a[1].toUpperCase(), pianoAttivo().id, { orditura: a[2] ?? "x", g: a[3] ? numero(a[3]) : 5, q: a[4] ? numero(a[4]) : 2, g2: a[5] ? numero(a[5]) : 0, categoria: (a[6] ?? "").toUpperCase(), neve: a[7] ? numero(a[7]) : 0 })); return e && `Solaio ${e.id}.`; },
+  neve: () => { const e = modifica((p) => P.applicaNeve(p)); return e && `Neve ${fmt(e.qs, 3)} kN/m² sui solai di copertura: ${e.solai.join(", ")}.`; },
   attivo: (a) => { const pi = stato.p.piani.find((x) => x.id === a[0]?.toUpperCase()); if (!pi) throw new Error("Piano inesistente."); stato.piano = pi.id; aggiorna(); return `Piano attivo: ${pi.nome}.`; },
   copia: (a) => { const n = modifica((p) => P.copiaPiano(p, a[0].toUpperCase(), a[1].toUpperCase())); return n != null && `${n} elementi copiati.`; },
   cancella: (a) => { const e = modifica((p) => P.elimina(p, a[0].toUpperCase())); if (e) stato.sel = null; return e && `${e.id} eliminato.`; },
@@ -342,10 +344,42 @@ function tabellaCombinazioni(p) {
   const t = crea("table", { innerHTML: "<caption>Combinazioni delle azioni (NTC 2018 §2.5.3)</caption><thead><tr><th>Combinazione</th><th>Dominante</th><th>Azioni</th><th>Uso</th><th>Formula</th></tr></thead>" }), corpo = crea("tbody");
   for (const c of P.combinazioniProgetto(p)) corpo.append(crea("tr", {}, ...[c.nome, c.dominante ?? "—", c.testo, uso[c.tipo], c.rif].map((x) => crea("td", { textContent: x }))));
   t.append(corpo);
-  box.append(t, crea("p", { className: "nota", textContent: `Azioni variabili nei solai: ${azioni.map((a) => AZIONI[a.tipo].nome).join("; ") || "nessuna"}. Ogni variabile entra solo dove peggiora l'effetto. I carichi d'uso di categorie diverse agiscono insieme, senza ψ0 fra loro: a favore di sicurezza. Carichi e categoria si cambiano nelle proprietà di ogni solaio.` }));
+  box.append(t, crea("p", { className: "nota", textContent: `Azioni variabili presenti: ${azioni.map((a) => AZIONI[a.tipo].nome).join("; ") || "nessuna"}. Ogni variabile entra solo dove peggiora l'effetto. I carichi d'uso di categorie diverse agiscono insieme, senza ψ0 fra loro: a favore di sicurezza. Carichi e categoria si cambiano nelle proprietà di ogni solaio.` }));
   return box;
 }
 
+/** Neve e vento dai dati del sito, con i passi, il pulsante per i solai e le forze sui telai. */
+function climaVista(p) {
+  const box = crea("div", {}, crea("h2", { textContent: "Neve e vento" }));
+  const nota = (t, classe = "nota") => box.append(crea("p", { className: classe, textContent: t }));
+  const passi = (titolo, x) => box.append(crea("details", { innerHTML: `<summary>${esc(titolo)}</summary>${passiHtml({ gruppi: [["NTC 2018, cap. 3", x.passi]], avvisi: [] })}` }));
+  if (p.norma !== "NTC 2018") { nota("Il calcolo di neve e vento segue le NTC 2018."); return box; }
+  const apri = crea("button", { textContent: "Dati di neve e vento", onclick: () => preferenze(false, "Neve e vento") });
+  try {
+    const n = P.neveProgetto(p);
+    if (n) {
+      const cop = P.solaiCopertura(p), qs = Math.round(n.qs * 1000) / 1000, fatto = cop.length && cop.every((s) => (s.neve ?? 0) === qs);
+      box.append(crea("p", { textContent: `Neve in copertura: qs = ${fmt(n.qs, 3)} kN/m². Solai di copertura: ${cop.map((s) => s.id).join(", ") || "nessuno"}${fatto ? ", già caricati con questo valore" : ""}.` }));
+      if (cop.length && !fatto) box.append(crea("button", { className: "primario", textContent: "Applica la neve ai solai di copertura", onclick: () => scrivi("neve") }));
+      passi("Passi della neve", n);
+      if (n.casi.length > 1) nota(`Due falde, tre casi (Fig. 3.4.3): ${n.casi.map((c) => `${c.nome} ${c.q.map((v) => fmt(v, 3)).join(" e ")}`).join("; ")} kN/m². Ai solai va il valore massimo.`);
+      n.avvisi.forEach((t) => nota(t));
+    } else nota("Neve: scegli la zona per calcolarla, oppure scrivi il carico nelle proprietà dei solai.");
+    const v = P.ventoProgetto(p);
+    if (v) {
+      for (const dir of ["x", "y"]) if (v[dir]) {
+        const w = v[dir], t = crea("table", { innerHTML: `<caption>Vento in direzione ${dir}: categoria di esposizione ${v.categoria}, b = ${fmt(w.b)} m, d = ${fmt(w.d)} m, h = ${fmt(w.h)} m, spinta ${fmt(w.totale, 1)} kN</caption><thead><tr><th>Telaio</th><th>Solaio a [m]</th><th>Larghezza [m]</th><th>Sopravento [kN]</th><th>Sottovento [kN]</th></tr></thead>` }), corpo = crea("tbody");
+        for (const x of w.forze) corpo.append(crea("tr", {}, ...[`${dir === "x" ? "y" : "x"} = ${fmt(x.telaio)} m`, fmt(x.z), fmt(x.larghezza), fmt(x.Fsopra), fmt(x.Fsotto)].map((c) => crea("td", { textContent: c }))));
+        t.append(corpo); box.append(t); passi(`Passi del vento in direzione ${dir}`, w);
+        nota(`Copertura piana, coefficienti globali (Circ. Tab. C3.3.III): ${fmt(w.copertura.pA, 3)} kN/m² nella fascia sopravento di ${fmt(w.copertura.fascia)} m, ±${fmt(w.copertura.pB, 3)} kN/m² altrove. Non entra nei telai: per coperture leggere il sollevamento si verifica a parte.`);
+      }
+      v.note.forEach((t) => nota(t));
+      nota("Ogni telaio prende la facciata fino a metà della distanza dai telai vicini: non si conta la ripartizione del solaio rigido né la torsione della pianta. Le forze sono sui nodi dei solai, nei due versi; la fascia più bassa va in fondazione.");
+    } else nota("Vento: scegli la zona per portarlo nei telai.");
+  } catch (e) { nota(e.message, "errore"); }
+  box.append(apri);
+  return box;
+}
 function vistaVerifiche() {
   const box = crea("div", { className: "testo-vista" }), p = stato.p;
   const telai = P.telai(p), m = P.modelloCalcolo(p);
@@ -359,6 +393,7 @@ function vistaVerifiche() {
   box.append(t);
   if (!telai.length) box.append(crea("p", { textContent: "Nessun telaio: disegna almeno una trave su due pilastri." }));
   if (p.solai.length) box.append(tabellaCombinazioni(p));
+  box.append(climaVista(p));
   return box;
 }
 // --- verifiche degli elementi: sollecitazioni dal calcolo dei telai (inviluppo) o scritte a mano, che hanno la precedenza ---
@@ -537,7 +572,7 @@ async function calcolaTelai() {
         if (inv[e.id] && q.travi.includes(e)) e.sollSLE = Object.fromEntries(Object.entries(sle).map(([k, v]) => [k, { Mpos: v[e.id].Mpos, Mneg_i: v[e.id].Mneg_i, Mneg_j: v[e.id].Mneg_j }]));
         else delete e.sollSLE;
       }
-      q.calcolo = { firma, data: new Date().toISOString(), telai: esiti.length, casi: nCasi, metodo: `γG = ${coeff.G.map((g) => fmt(g)).join(" o ")}, ${ctrl.totale.G2 ? `γG2 = ${coeff.G2.map((g) => fmt(g)).join(" o ")}, ` : ""}γQ = ${fmt(coeff.Q)} sulle travi che peggiorano l'effetto,${coeff.combi.length > 1 ? ` dominante a turno (${coeff.combi.map((c) => c.dominante).join(", ")}), le altre con ψ0,` : ""} ${coeff.parti + 1} sezioni per asta (${coeff.rif})` };
+      q.calcolo = { firma, data: new Date().toISOString(), telai: esiti.length, casi: nCasi, metodo: `γG = ${coeff.G.map((g) => fmt(g)).join(" o ")}, ${ctrl.totale.G2 ? `γG2 = ${coeff.G2.map((g) => fmt(g)).join(" o ")}, ` : ""}γQ = ${fmt(coeff.Q)} sui variabili che peggiorano l'effetto,${coeff.combi.length > 1 ? ` dominante a turno (${[...new Set(coeff.combi.map((c) => c.dominante))].join(", ")}), le altre con ψ0,` : ""} ${coeff.parti + 1} sezioni per asta (${coeff.rif})` };
     });
     eco(`Calcolati ${esiti.length} telai, ${nCasi} casi di carico uno per uno, equilibrio verificato in ognuno; al piede dei pilastri arrivano tutti i carichi (G = ${fmt(ctrl.totale.G)} kN${ctrl.totale.G2 ? `, G2 = ${fmt(ctrl.totale.G2)} kN` : ""}, Q = ${fmt(ctrl.totale.Q)} kN). Sollecitazioni aggiornate nella vista Elementi.`);
   } catch (e) { eco(e.message, true); }
@@ -629,14 +664,26 @@ function carichiSLU(p, a) {
   }
   return out;
 }
+/** Riduzioni dei sovraccarichi ammesse dal §3.1.4.1: si mostrano, il calcolo usa i carichi interi. */
+function riduzioni(p, a) {
+  if (p.norma !== "NTC 2018") return "";
+  const base = P.esercizioDi(p).categoria;
+  if (a.tipo === "trave") {
+    const cat = Object.keys(a.qc).filter((k) => a.qc[k] && AZIONI[k || base].gruppo === "carichi d'uso").map((k) => k || base);
+    return cat.length === 1 && a.area > 0 ? ((x) => `<li>${esc(x.passi[0].formula)} (NTC 2018 [3.1.1], area d'influenza ${fmt(a.area)} m²): ${x.alfa < 1 ? "riduzione ammessa del carico d'uso. Il calcolo non la applica, a favore di sicurezza" : "nessuna riduzione del carico d'uso"}.</li>`)(riduzioneArea(cat[0], a.area)) : "";
+  }
+  const e = elemento(p, a.elemento), z0 = P.piano(p, e.piano).quota, sopra = p.piani.filter((x) => x.quota >= z0 - 1e-6 && p.solai.some((s) => s.piano === x.id && s.q > 0));
+  const cat = new Set(p.solai.filter((s) => s.q > 0 && sopra.some((x) => x.id === s.piano)).map((s) => s.categoria || base));
+  return p.piani.length > 3 && cat.size === 1 && sopra.length > 2 ? `<li>${esc(riduzionePiani([...cat][0], sopra.length).passi[0].formula)}: riduzione ammessa per ${sopra.length} piani caricati (NTC 2018 [3.1.2]). Il calcolo non la applica, a favore di sicurezza.</li>` : "";
+}
 function vistaStudio() {
   const box = crea("div", { className: "testo-vista" }), p = stato.p, id = stato.sel;
   if (!id) { box.innerHTML = "<h2>Studio</h2><p>Seleziona un elemento nella pianta, nel 3D o nel modello: qui compaiono i passi che portano ai suoi numeri.</p>"; return box; }
   const m = P.modelloCalcolo(p), a = m.aste.find((x) => x.elemento === id), s = p.solai.find((x) => x.id === id);
   let html = `<h2>Studio di ${esc(id)}</h2>`;
-  if (a?.tipo === "trave") html += `<ol class="passi">${a.conti.map((c) => `<li>${esc(c)}</li>`).join("")}<li>Totale: G = ${fmt(a.g)} kN/m${a.g2 ? `, G2 = ${fmt(a.g2)} kN/m` : ""}, Q = ${fmt(a.q)} kN/m</li>${carichiSLU(p, a).map((c) => `<li>Allo SLU (${esc(p.norma)})${c.dominante ? `, dominante: ${esc(c.dominante)}` : ""}: q<sub>d</sub> = ${esc(c.conto)} = ${fmt(c.qd)} kN/m (${esc(norma(p.norma).rifComb)})</li>`).join("")}<li>Rigidezza: E = ${fmt(a.sez.E / 1000, 0)} N/mm², J = ${fmt(a.sez.I * 1e8, 0)} cm⁴ (${esc(P.MATERIALI[a.sez.materiale])})</li></ol>
+  if (a?.tipo === "trave") html += `<ol class="passi">${a.conti.map((c) => `<li>${esc(c)}</li>`).join("")}<li>Totale: G = ${fmt(a.g)} kN/m${a.g2 ? `, G2 = ${fmt(a.g2)} kN/m` : ""}, Q = ${fmt(a.q)} kN/m</li>${riduzioni(p, a)}${carichiSLU(p, a).map((c) => `<li>Allo SLU (${esc(p.norma)})${c.dominante ? `, dominante: ${esc(c.dominante)}` : ""}: q<sub>d</sub> = ${esc(c.conto)} = ${fmt(c.qd)} kN/m (${esc(norma(p.norma).rifComb)})</li>`).join("")}<li>Rigidezza: E = ${fmt(a.sez.E / 1000, 0)} N/mm², J = ${fmt(a.sez.I * 1e8, 0)} cm⁴ (${esc(P.MATERIALI[a.sez.materiale])})</li></ol>
   <p class="nota">Il carico del solaio arriva per metà luce dei travetti: schema di travetti semplicemente appoggiati.</p>`;
-  else if (a?.tipo === "pilastro") html += `<p>Pilastro ${esc(a.sez.nome)}, ${esc(P.MATERIALI[a.sez.materiale].toLowerCase())}, peso proprio ${fmt(a.g, 3)} kN/m. Nel telaio piano lavora a pressoflessione: lo sforzo normale arriva dalle travi dei piani sopra.</p>`;
+  else if (a?.tipo === "pilastro") html += `<p>Pilastro ${esc(a.sez.nome)}, ${esc(P.MATERIALI[a.sez.materiale].toLowerCase())}, peso proprio ${fmt(a.g, 3)} kN/m. Nel telaio piano lavora a pressoflessione: lo sforzo normale arriva dalle travi dei piani sopra.</p><ul>${riduzioni(p, a)}</ul>`;
   else if (s) html += `<p>Solaio ${fmt(s.x1 - s.x0)} × ${fmt(s.y1 - s.y0)} m, travetti in direzione ${s.orditura}, luce ${fmt(s.orditura === "x" ? s.x1 - s.x0 : s.y1 - s.y0)} m. Carichi: ${carichiSolaio(s)}.</p>`;
   const e = elemento(p, id);
   if (e) { try { const v = verificaElemento(p, e); if (v) html += `<h2>Verifica di ${esc(id)}</h2><p>Sollecitazioni: ${esc(v.fonte)}. ${esc(v.dettaglio)}; sfruttamento <span class="${classeSfr(v.sfruttamento)}">${fmt(100 * v.sfruttamento, 0)} %</span></p>${passiHtml(v)}`; } catch (x) { html += `<p>${esc(x.message)}</p>`; } }
@@ -744,7 +791,8 @@ function disegnaProprieta() {
   if (tipo === "solaio") gruppi = [["Carichi", [["g [kN/m²]", ingresso("g", e.g, { type: "number", step: "any", min: 0, title: "Permanente strutturale G1; anche i portati di intensità ben definita (Tab. 2.6.I, nota 1)" })],
     ["g2 [kN/m²]", ingresso("g2", e.g2 ?? 0, { type: "number", step: "any", min: 0, title: "Permanente non strutturale G2 (Tab. 2.6.I)" })], ["q [kN/m²]", ingresso("q", e.q, { type: "number", step: "any", min: 0, title: "Carico d'uso (Tab. 3.1.II)" })],
     ["Categoria", (() => { const s = crea("select", { name: "categoria" }); s.add(new Option(`Come nelle Preferenze (${P.esercizioDi(p).categoria})`, "")); for (const [k, c] of Object.entries(CATEGORIE)) s.add(new Option(c.nome, k)); s.value = e.categoria ?? ""; return s; })()],
-    ["Neve [kN/m²]", ingresso("neve", e.neve ?? 0, { type: "number", step: "any", min: 0, title: "Carico neve sulla copertura, già calcolato secondo il §3.4" })], ["Orditura", (() => { const s = crea("select", { name: "orditura" }); s.add(new Option("x")); s.add(new Option("y")); s.value = e.orditura; return s; })()]]]];
+    ["Tab. 3.1.II", (() => { const s = crea("select", { name: "uso", title: "Scrive q e categoria con i valori della Tab. 3.1.II" }); s.add(new Option("Scegli per compilare q…", "")); for (const [k, u] of Object.entries(SOVRACCARICHI)) s.add(new Option(`${k} · ${u.nome}: ${u.minimo ? "≥ " : ""}${fmt(u.qk)}`, k)); return s; })()],
+    ["Neve [kN/m²]", ingresso("neve", e.neve ?? 0, { type: "number", step: "any", min: 0, title: "Carico neve sulla copertura (§3.4): si scrive a mano o con il comando neve" })], ["Orditura", (() => { const s = crea("select", { name: "orditura" }); s.add(new Option("x")); s.add(new Option("y")); s.value = e.orditura; return s; })()]]]];
   else {
     const mat = e.materiale ?? "ca", sez = P.sezioneElemento(p, e);
     const sm = crea("select", { name: "materiale" }); for (const [k, t] of Object.entries(P.MATERIALI)) sm.add(new Option(t, k)); sm.value = mat;
@@ -759,7 +807,7 @@ function disegnaProprieta() {
       ["Posizione", tipo === "pilastro" ? [["Filo", e.filo], ["Piano", e.piano]] : [["Fili", `${e.a} – ${e.b}`], ["Piano", e.piano]]]];
   }
   form.append(griglia(gruppi), crea("div", { className: "azioni" }, crea("button", { className: "primario", textContent: "Applica" }), crea("button", { type: "button", textContent: "Elimina", onclick: () => scrivi(`cancella ${id}`) })));
-  form.onchange = (ev) => { if (ev.target.name === "materiale") form.requestSubmit(); };
+  form.onchange = (ev) => { if (ev.target.name === "materiale") form.requestSubmit(); const u = ev.target.name === "uso" && SOVRACCARICHI[ev.target.value]; if (u) { form.q.value = u.qk; form.categoria.value = u.cat === P.esercizioDi(p).categoria ? "" : u.cat; } };
   form.onsubmit = (ev) => {
     ev.preventDefault();
     const v = Object.fromEntries(new FormData(form));
@@ -804,7 +852,7 @@ function preferenze(nuovoLavoro, scheda = "Generali") {
   prefNuovo = nuovoLavoro;
   const f = $("pref"), p = stato.p;
   $("pref-titolo").textContent = nuovoLavoro ? "Nuovo lavoro" : `Preferenze · ${p.norma}`;
-  const nomi = ["Generali", "Sito", "Materiali", "Combinazioni", ...(nuovoLavoro ? ["Piani"] : [])];
+  const nomi = ["Generali", "Sito", "Neve e vento", "Materiali", "Combinazioni", ...(nuovoLavoro ? ["Piani"] : [])];
   $("pref-schede").replaceChildren(...nomi.map((n) => crea("button", { type: "button", role: "tab", textContent: n, onclick: () => schedaPref(n) })));
   if (!nuovoLavoro) {
     f.titolo.value = p.titolo; f.norma.value = p.norma; f.cls.value = p.cls; f.acciaio.value = p.acciaio; f.legno.value = p.legno ?? "GL24h";
@@ -813,7 +861,32 @@ function preferenze(nuovoLavoro, scheda = "Generali") {
     const u = p.uso ?? {}; f.tipo.value = u.tipo ?? 2; f.VN.value = u.VN ?? 50; f.classe.value = u.classe ?? "II";
     for (const k of ["nome", "lat", "lon", "quota", "nord", "crs"]) f[k].value = p.sito[k] ?? "";
   }
+  if (!nuovoLavoro || !f.nZona.dataset.pronto) scriviClima(nuovoLavoro ? null : p.clima);
+  f.nZona.dataset.pronto = "si"; mostraClima();
   mostraVR(); schedaPref(scheda); $("preferenze").showModal();
+}
+function scriviClima(c) {
+  const f = $("pref"), n = c?.neve, v = c?.vento;
+  f.nZona.value = n?.zona ?? ""; f.nEsp.value = n?.esposizione ?? "normale"; f.nFalde.value = (n?.falde ?? [0]).map((x) => fmt(x)).join("; "); f.nTratt.checked = n?.trattenuta ?? true;
+  f.vZona.value = v?.zona ?? ""; f.vClasse.value = v?.classe ?? "B"; f.vCosta.value = v?.costa ?? "oltre"; f.vCat.value = v?.categoria ?? "";
+}
+function leggiClima() {
+  const f = $("pref"), c = {};
+  if (f.nZona.value) c.neve = { zona: f.nZona.value, esposizione: f.nEsp.value, falde: f.nFalde.value.split(";").map((x) => numero(x.trim())), trattenuta: f.nTratt.checked };
+  if (f.vZona.value) c.vento = { zona: Number(f.vZona.value), classe: f.vClasse.value, costa: f.vCosta.value, categoria: f.vCat.value };
+  return Object.keys(c).length ? c : null;
+}
+/** Anteprima di neve e vento nella finestra; dà errore se i dati non vanno bene. */
+function provaClima() {
+  const f = $("pref"), c = leggiClima(), quota = f.quota.value === "" ? 0 : numero(f.quota.value), t = [];
+  if (c?.neve) { const n = caricoNeve({ ...c.neve, quota }); t.push(`Neve: qsk = ${fmt(n.qsk, 3)}, qs = ${fmt(n.qs, 3)} kN/m²`); }
+  if (c?.vento) t.push(`Vento: categoria ${c.vento.categoria || categoriaEsposizione(c.vento.zona, c.vento.classe, c.vento.costa, quota)}, qr = ${fmt(pressioneRiferimento(c.vento.zona, quota).qr, 1)} N/m²`);
+  return t.length ? `A quota ${fmt(quota)} m. ${t.join(". ")}.` : "Scegli le zone per calcolare neve e vento.";
+}
+function mostraClima() {
+  const f = $("pref"), z = ZONE_NEVE[f.nZona.value];
+  $("pref-province").textContent = z ? `Province: ${z.province.join(", ")}.` : "";
+  try { $("pref-clima").textContent = provaClima(); $("pref-clima").classList.remove("errore"); } catch (e) { $("pref-clima").textContent = e.message; $("pref-clima").classList.add("errore"); }
 }
 function mostraVR() {
   const f = $("pref");
@@ -829,11 +902,12 @@ function confermaPref() {
     combinazione: { G: numero(f.gG.value), ...gammaG2(f), Q: numero(f.gQ.value) }, esercizio: { categoria: f.categoria.value, ambiente: f.ambiente.value, frecce: f.frecce.value },
     sito: { nome: f.nome.value, lat: n("lat"), lon: n("lon"), quota: n("quota") ?? 0, nord: n("nord") ?? 0, crs: f.crs.value } };
   try {
+    dati.clima = leggiClima(); provaClima();
     P.periodoRiferimento(uso);
     if (!(dati.combinazione.G > 0 && dati.combinazione.Q > 0 && (dati.combinazione.G2 ?? 1) > 0)) throw new Error("I coefficienti γG1, γG2 e γQ devono essere positivi.");
     if ((dati.sito.lat != null && Math.abs(dati.sito.lat) > 90) || (dati.sito.lon != null && Math.abs(dati.sito.lon) > 180)) throw new Error("Latitudine fra -90 e 90, longitudine fra -180 e 180.");
-  } catch (e) { eco(e.message, true); mostraVR(); return; }
-  if (!prefNuovo) modifica((p) => Object.assign(p, dati));
+  } catch (e) { eco(e.message, true); mostraVR(); mostraClima(); return; }
+  if (!prefNuovo) modifica((p) => { Object.assign(p, dati); if (!dati.clima) delete p.clima; return true; });
   else {
     modifica((p) => {
       const nuovoP = P.nuovoProgetto(dati);
@@ -872,6 +946,13 @@ for (const k of CLASSI_CLS) f.cls.add(new Option(k));
 f.cls.value = "C25/30";
 f.norma.replaceChildren(...NORME.map((n) => new Option(`${n.paese} · ${n.id}${n.verificata ? "" : " (da verificare)"}`, n.id)));
 f.norma.onchange = () => { const n = norma(f.norma.value); f.gG.value = n.combinazione.G; f.gG2.value = n.id === "NTC 2018" ? GAMMA.A1.G2[0] : ""; f.gQ.value = n.combinazione.Q; };
+f.nZona.add(new Option("Non calcolare la neve", "")); for (const k of Object.keys(ZONE_NEVE)) f.nZona.add(new Option(`Zona ${k}`, k));
+for (const [k, c] of Object.entries(ESPOSIZIONE_NEVE)) f.nEsp.add(new Option(`${k[0].toUpperCase()}${k.slice(1)} (CE = ${fmt(c)})`, k));
+f.vZona.add(new Option("Non calcolare il vento", "")); for (const [k, z] of Object.entries(ZONE_VENTO)) f.vZona.add(new Option(`${k} · ${z.nome}`, k));
+for (const [k, t] of Object.entries(RUGOSITA)) f.vClasse.add(new Option(`${k} · ${t}`, k));
+for (const [k, t] of Object.entries(FASCE_COSTA)) f.vCosta.add(new Option(t[0].toUpperCase() + t.slice(1), k));
+f.vCat.add(new Option("Dalla zona e dal terreno (Fig. 3.3.2)", "")); for (const k of Object.keys(CATEGORIE_ESPOSIZIONE)) f.vCat.add(new Option(`Categoria ${k}`, k));
+f.addEventListener("input", (e) => { if (/^[nv][A-Z]/.test(e.target.name) || e.target.name === "quota") mostraClima(); });
 for (const t of P.TIPI_COSTRUZIONE) f.tipo.add(new Option(`${t.tipo} · ${t.nome} (VN ≥ ${t.VN})`, t.tipo));
 for (const [k, u] of Object.entries(P.CLASSI_USO)) f.classe.add(new Option(`${k} · ${u.nome} (CU ${fmt(u.CU)})`, k));
 f.tipo.value = 2; f.classe.value = "II";

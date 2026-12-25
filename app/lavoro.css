@@ -79,10 +79,10 @@ body.lavoro table { font-size: 12.5px; }
 #pref-schede { display: flex; flex-wrap: wrap; padding: 4px 10px 0; border-bottom: 1px solid var(--ui-bordo); }
 #pref-schede [role=tab] { border: 1px solid transparent; border-bottom: 0; border-radius: 4px 4px 0 0; background: none; min-height: 0; padding: 4px 12px; font-size: 12.5px; color: var(--ui-tenue); }
 #pref-schede [role=tab][aria-selected=true] { background: var(--ui-pannello); border-color: var(--ui-bordo); color: var(--ui-testo); margin-bottom: -1px; }
-#pref fieldset { border: 0; margin: 0; padding: 12px 14px; display: grid; gap: 8px; min-height: 260px; align-content: start; }
-#pref label { display: grid; gap: 2px; font-size: 12.5px; } #pref label.spunta { display: flex; gap: 6px; align-items: center; }
-#pref .due { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-#pref input:not([type=checkbox]), #pref select { font: inherit; padding: 4px 7px; border: 1px solid var(--ui-bordo); border-radius: 4px; background: var(--ui-fondo); color: inherit; }
+#pref fieldset { border: 0; margin: 0; padding: 12px 14px; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-height: 260px; align-content: start; }
+#pref label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; font-size: 12.5px; } #pref label.spunta { display: flex; gap: 6px; align-items: center; }
+#pref .due { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+#pref input:not([type=checkbox]), #pref select { font: inherit; width: 100%; box-sizing: border-box; padding: 4px 7px; border: 1px solid var(--ui-bordo); border-radius: 4px; background: var(--ui-fondo); color: inherit; }
 .dialogo-piede { display: flex; justify-content: flex-end; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--ui-bordo); }
 @media (max-width: 1000px) { body.lavoro { height: auto; overflow: auto; grid-template-rows: auto; } .corpo { grid-template-columns: 1fr; } #finestre { grid-auto-flow: row; min-height: 520px; } .basso { grid-template-columns: 1fr; height: 300px; } }
 /* disegno della pianta e del modello */
