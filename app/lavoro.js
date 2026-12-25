@@ -429,13 +429,15 @@ function verificaElemento(p, e, valido) {
     if (!PROFILI_VERIFICA[nome]) throw new Error(`${nome}: geometria del profilo non ancora in archivio per le verifiche.`);
     const L0 = s.L0 ?? (trave ? 0 : P.piano(p, e.piano).quota - (P.pianoSotto(p, e.piano)?.quota ?? 0));
     const MEd = Math.max(0, ...s.MEd.map((m) => Math.abs(m.M)));
-    const r = astaAcciaio({ profilo: nome, acciaio: CARPENTERIA(), NEd: s.NEd, MEd, VEd: s.VEd, L0 });
+    const Llt = trave && s.L0 ? s.L0 : 0;
+    const r = astaAcciaio({ profilo: nome, acciaio: CARPENTERIA(), NEd: s.NEd, MEd, VEd: s.VEd, L0, Llt });
+    const avvLT = trave ? [Llt ? `Svergolamento con L = ${fmt(Llt)} m fra i ritegni torsionali, momento uniforme (C1 = 1, f = 1): a favore di sicurezza.` : "Svergolamento non verificato: si assume l'ala compressa trattenuta dal solaio. Agli appoggi è compressa l'ala inferiore: se non è trattenuta, scrivi in L0 la distanza fra i ritegni e la verifica si fa."] : [];
     const fc = trave ? frecceTrave(p, e, valido, false) : null;
     return {
       riassunto: `${nome} ${CARPENTERIA()}, classe ${r.sezione.classe}`, sfruttamento: Math.max(r.sfruttamento, fc?.v.sfruttamento ?? 0), fonte: s.fonte,
-      dettaglio: `NEd ${fmt(s.NEd)} kN, MEd ${fmt(MEd)} kNm, VEd ${fmt(s.VEd)} kN → Mc,Rd ${fmt(r.sezione.Mc)} kNm, Vc,Rd ${fmt(r.sezione.Vc)} kN${r.instabilita ? `, Nb,Rd ${fmt(r.instabilita.Nb)} kN (L0 = ${fmt(L0)} m)` : ""}${fc?.testo ?? ""}`,
-      gruppi: [["Resistenza della sezione", r.sezione.passi], ...(r.instabilita ? [["Instabilità dell'asta compressa", r.instabilita.passi.slice(4)]] : []), ...(fc ? [fc.gruppo] : [])],
-      avvisi: [...r.avvisi, ...avvisiCalc],
+      dettaglio: `NEd ${fmt(s.NEd)} kN, MEd ${fmt(MEd)} kNm, VEd ${fmt(s.VEd)} kN → Mc,Rd ${fmt(r.sezione.Mc)} kNm, Vc,Rd ${fmt(r.sezione.Vc)} kN${r.instabilita ? `, Nb,Rd ${fmt(r.instabilita.Nb)} kN (L0 = ${fmt(L0)} m)` : ""}${r.svergolamento ? `, Mb,Rd ${fmt(r.svergolamento.Mb)} kNm (L = ${fmt(Llt)} m)` : ""}${r.pressoInflessione ? `, presso-flessione ${fmt(r.pressoInflessione.sfruttamento, 3)}` : ""}${fc?.testo ?? ""}`,
+      gruppi: [["Resistenza della sezione", r.sezione.passi], ...(r.instabilita ? [["Instabilità dell'asta compressa", r.instabilita.passi.slice(4)]] : []), ...(r.svergolamento ? [["Svergolamento (instabilità flesso-torsionale)", r.svergolamento.passi]] : []), ...(r.pressoInflessione ? [["Stabilità a compressione e flessione", r.pressoInflessione.passi]] : []), ...(fc ? [fc.gruppo] : [])],
+      avvisi: [...r.avvisi, ...avvisiCalc, ...avvLT],
     };
   }
   return null;
@@ -496,7 +498,7 @@ function vistaElementi() {
   const elementi = ca ? p.travi.filter((e) => (e.materiale ?? "ca") === "ca") : [...p.travi, ...p.pilastri].filter((e) => e.materiale === "acciaio");
   box.innerHTML = ca
     ? `<h2>Travi in c.a.</h2><p>Le sollecitazioni vengono dall'inviluppo del calcolo dei telai; quelle scritte a mano hanno la precedenza, campo per campo. Il programma propone ferri tesi (in campata e all'appoggio) e staffe e li verifica (NTC 2018 §4.1.2.3, §4.1.6.1.1). Calcestruzzo ${esc(p.cls)}, acciaio ${esc(p.acciaio)}, copriferro 30 mm, staffe φ8, 2 φ12 di montaggio.</p>`
-    : `<h2>Aste in acciaio</h2><p>Le sollecitazioni vengono dall'inviluppo del calcolo dei telai; quelle scritte a mano (NEd positivo = compressione) hanno la precedenza. Classe della sezione, resistenze e instabilità (NTC 2018 §4.2). Per i pilastri L0 è l'altezza di piano se non la scrivi.</p>`;
+    : `<h2>Aste in acciaio</h2><p>Le sollecitazioni vengono dall'inviluppo del calcolo dei telai; quelle scritte a mano (NEd positivo = compressione) hanno la precedenza. Classe della sezione, resistenze e instabilità (NTC 2018 §4.2). Per i pilastri L0 è l'altezza di piano se non la scrivi; per le travi L0 è la distanza fra i ritegni torsionali e attiva la verifica a svergolamento (§4.2.4.1.3.2).</p>`;
   const riga = crea("p", { className: "riga-calcolo" });
   riga.append(crea("button", { type: "button", className: "primario", textContent: stato.calcolo ? "Calcolo in corso…" : "Calcola i telai", disabled: !!stato.calcolo, onclick: calcolaTelai }), " ",
     crea("span", { className: !p.calcolo ? "" : valido ? "sfr-ok" : "sfr-ko", textContent: stato.calcolo ? `Calcolo: ${stato.calcolo}` : !p.calcolo ? "Telai non ancora calcolati." : valido ? `Calcolo del ${new Date(p.calcolo.data).toLocaleString("it-IT")}: ${p.calcolo.telai} telai, ${p.calcolo.casi} casi di carico; inviluppo con ${p.calcolo.metodo}.` : "Il modello è cambiato dopo l'ultimo calcolo: i risultati sono superati e non si usano. Ricalcola i telai." }));
