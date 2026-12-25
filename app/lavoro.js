@@ -10,6 +10,7 @@ import { esercizioTrave, CATEGORIE, AMBIENTI } from "./esercizio_ca.js";
 import { verificaFrecce, LIMITI_FRECCE } from "./deformabilita.js";
 import { pilastroCA, dominioMN, svgDominio } from "./verifiche_pilastri.js";
 import { astaAcciaio, ACCIAI_CARPENTERIA, PROFILI as PROFILI_VERIFICA } from "./verifiche_acciaio.js";
+import { astaTubo, nomeTubo } from "./tubi_acciaio.js";
 import { creaVista3D, COLORI } from "./lavoro3d.js";
 
 const $ = (id) => document.getElementById(id);
@@ -199,8 +200,10 @@ function sezione(t, base) {
   if (!t) return { ...base };
   const profilo = Object.keys(P.PROFILI_ACCIAIO).find((k) => k.replace(/\s/g, "").toLowerCase() === t.replace(/\s/g, "").toLowerCase());
   if (profilo) return { materiale: "acciaio", profilo };
+  const tb = nomeTubo(t);
+  if (tb) return { materiale: "acciaio", profilo: tb.nome };
   const [x, y] = t.toLowerCase().split(/[x×*]/).map(numero);
-  if (!(x > 0 && y > 0)) throw new Error(`Sezione come 30x50 in cm, o un profilo come IPE 300 o HE 240 B.`);
+  if (!(x > 0 && y > 0)) throw new Error(`Sezione come 30x50 in cm, o un profilo come IPE 300, HE 240 B o CHS 168,3x8.`);
   return { ...base, profilo: undefined, materiale: base.materiale === "acciaio" ? "ca" : base.materiale ?? "ca", b: x, h: y };
 }
 function scrivi(testo) {
@@ -426,20 +429,20 @@ function verificaElemento(p, e, valido) {
   }
   if (mat === "acciaio") {
     const nome = e.profilo ?? "IPE 270";
-    if (!PROFILI_VERIFICA[nome]) throw new Error(`${nome}: geometria del profilo non ancora in archivio per le verifiche.`);
+    if (!PROFILI_VERIFICA[nome] && !nomeTubo(nome)) throw new Error(`${nome}: geometria del profilo non ancora in archivio per le verifiche.`);
     const L0 = s.L0 ?? (trave ? 0 : P.piano(p, e.piano).quota - (P.pianoSotto(p, e.piano)?.quota ?? 0));
     const MEd = Math.max(0, ...s.MEd.map((m) => Math.abs(m.M)));
     const Llt = trave && s.L0 ? s.L0 : 0;
     const Mz = s.mano.Mz ?? 0, Tt = s.mano.Tt ?? 0, fori = s.mano.fori ?? 0, d0 = s.mano.d0 ?? 0;
     if (fori > 0 && !(d0 > 0)) throw new Error("Fori: scrivi anche il diametro d0 [mm].");
-    const r = astaAcciaio({ profilo: nome, acciaio: CARPENTERIA(), NEd: s.NEd, MEd, Mz, VEd: s.VEd, L0, Llt, fori, d0, Tt });
-    const avvFori = fori > 0 && !(s.NEd < 0) ? [`I ${fori} fori contano solo per la trazione (sezione netta [4.2.7]); in compressione e flessione di classe 1 e 2 non riducono la resistenza.`] : [];
+    const r = (nomeTubo(nome) ? astaTubo : astaAcciaio)({ profilo: nome, acciaio: CARPENTERIA(), NEd: s.NEd, MEd, Mz, VEd: s.VEd, L0, Llt, fori, d0, Tt });
+    const avvFori = fori > 0 && nomeTubo(nome) ? ["Fori: per i tubi la sezione netta non è ancora calcolata, i fori non sono considerati."] : fori > 0 && !(s.NEd < 0) ? [`I ${fori} fori contano solo per la trazione (sezione netta [4.2.7]); in compressione e flessione di classe 1 e 2 non riducono la resistenza.`] : [];
     const avvLT = trave ? [Llt ? `Svergolamento con L = ${fmt(Llt)} m fra i ritegni torsionali, momento uniforme (C1 = 1, f = 1): a favore di sicurezza.` : "Svergolamento non verificato: si assume l'ala compressa trattenuta dal solaio. Agli appoggi è compressa l'ala inferiore: se non è trattenuta, scrivi in L0 la distanza fra i ritegni e la verifica si fa."] : [];
     const fc = trave ? frecceTrave(p, e, valido, false) : null;
     return {
       riassunto: `${nome} ${CARPENTERIA()}, classe ${r.sezione.classe}`, sfruttamento: Math.max(r.sfruttamento, fc?.v.sfruttamento ?? 0), fonte: s.fonte,
       dettaglio: `NEd ${fmt(s.NEd)} kN, MEd ${fmt(MEd)} kNm${Mz ? `, Mz ${fmt(Mz)} kNm` : ""}, VEd ${fmt(s.VEd)} kN → Mc,Rd ${fmt(r.sezione.Mc)} kNm, Vc,Rd ${fmt(r.sezione.Vc)} kN${r.instabilita ? `, Nb,Rd ${fmt(r.instabilita.Nb)} kN (L0 = ${fmt(L0)} m)` : ""}${r.svergolamento ? `, Mb,Rd ${fmt(r.svergolamento.Mb)} kNm (L = ${fmt(Llt)} m)` : ""}${r.pressoInflessione ? `, presso-flessione ${fmt(r.pressoInflessione.sfruttamento, 3)}` : ""}${r.biassiale ? `, biassiale ${fmt(r.biassiale.sfruttamento, 3)}` : ""}${r.torsione ? `, τt ${fmt(r.torsione.tau, 1)} N/mm², Vpl,T,Rd ${fmt(r.torsione.VplT)} kN` : ""}${r.trazione ? `, Nt,Rd ${fmt(r.trazione.Nt)} kN con ${fori} fori` : ""}${fc?.testo ?? ""}`,
-      gruppi: [["Resistenza della sezione", r.sezione.passi], ...(r.instabilita ? [["Instabilità dell'asta compressa", r.instabilita.passi.slice(4)]] : []), ...(r.svergolamento ? [["Svergolamento (instabilità flesso-torsionale)", r.svergolamento.passi]] : []), ...(r.pressoInflessione ? [["Stabilità a compressione e flessione", r.pressoInflessione.passi]] : []), ...(r.biassiale ? [["Flessione biassiale della sezione", r.biassiale.passi.filter((x) => x.cosa.startsWith("Resistenze") || x.cosa.startsWith("Verifica"))]] : []), ...(r.trazione ? [["Trazione con la sezione forata", r.trazione.passi]] : []), ...(r.torsione ? [["Torsione", r.torsione.passi]] : []), ...(fc ? [fc.gruppo] : [])],
+      gruppi: [["Resistenza della sezione", r.sezione.passi], ...(r.instabilita ? [["Instabilità dell'asta compressa", r.instabilita.passiAsta ?? r.instabilita.passi.slice(4)]] : []), ...(r.svergolamento ? [["Svergolamento (instabilità flesso-torsionale)", r.svergolamento.passi]] : []), ...(r.pressoInflessione ? [["Stabilità a compressione e flessione", r.pressoInflessione.passi]] : []), ...(r.biassiale ? [["Flessione biassiale della sezione", r.biassiale.passi.filter((x) => x.cosa.startsWith("Resistenze") || x.cosa.startsWith("Verifica"))]] : []), ...(r.trazione ? [["Trazione con la sezione forata", r.trazione.passi]] : []), ...(r.torsione ? [["Torsione", r.torsione.passi]] : []), ...(fc ? [fc.gruppo] : [])],
       avvisi: [...r.avvisi, ...avvisiCalc, ...avvLT, ...avvFori],
     };
   }
@@ -683,7 +686,7 @@ function disegnaProprieta() {
     const mat = e.materiale ?? "ca", sez = P.sezioneElemento(p, e);
     const sm = crea("select", { name: "materiale" }); for (const [k, t] of Object.entries(P.MATERIALI)) sm.add(new Option(t, k)); sm.value = mat;
     const righe = [["Materiale", sm]];
-    if (mat === "acciaio") { const sp = crea("select", { name: "profilo" }); for (const k of Object.keys(P.PROFILI_ACCIAIO)) sp.add(new Option(k)); sp.value = e.profilo; righe.push(["Profilo", sp]); }
+    if (mat === "acciaio") { const sp = crea("select", { name: "profilo" }); for (const k of Object.keys(P.PROFILI_ACCIAIO)) sp.add(new Option(k)); if (e.profilo && !P.PROFILI_ACCIAIO[e.profilo]) sp.add(new Option(e.profilo)); sp.value = e.profilo; righe.push(["Profilo", sp]); }
     else {
       const b = e.sez ? e.sez.b : e.b, h = e.sez ? e.sez.h : e.h;
       righe.push(["Base b [cm]", ingresso("b", b, { type: "number", step: "any", min: 1 })], ["Altezza h [cm]", ingresso("h", h, { type: "number", step: "any", min: 1 })]);

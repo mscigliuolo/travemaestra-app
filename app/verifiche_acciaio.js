@@ -233,7 +233,7 @@ export function flessioneBiassiale(nome, acc, { NEd = 0, My = 0, Mz = 0 }) {
 /**
  * Torsione uniforme di un profilo a I (§4.2.4.1.2.5, [4.2.28]-[4.2.29]): la norma non dà TRd, si usa quanto riportato da Bernuzzi
  * (op. cit.): τt,max = Tt t/It nel piatto più spesso (6.4c, pag. 152), verifica elastica col criterio [4.2.4] con σ = 0,
- * τt ≤ fyk/(√3 γM0); con il taglio, Vpl,T,Rd = Vpl,Rd √(1 − τt,Ed/(1,25 fyk/(√3 γM0))) (8.34a, pag. 216), con τt massimo, a favore
+ * τt ≤ fyk/(√3 γM0); con il taglio, Vpl,T,Rd = Vpl,Rd √(1 − τt,Ed/(1,25 fyk/(√3 γM0))) (8.34a, pag. 216, che è anche la [4.2.24] delle NTC), con τt massimo, a favore
  * di sicurezza. Tt in kNm, VEd in kN. La torsione per ingobbamento impedito Tw,Ed non è calcolata: si assume ingobbamento libero.
  */
 export function torsioneUniforme(nome, acc, { Tt, VEd = 0 }) {
@@ -246,7 +246,7 @@ export function torsioneUniforme(nome, acc, { Tt, VEd = 0 }) {
     avvisi: ["Torsione: solo la parte uniforme (ingobbamento libero); se le estremità impediscono l'ingobbamento serve anche Tw,Ed [4.2.29], non ancora calcolata."],
     passi: [
       passo("Tensione da torsione uniforme", `τt = Tt t/It = ${f(Math.abs(Tt), 2)}·10⁶ × ${f(tmax, 1)} / ${f(It / 1e4, 2)}·10⁴ = ${f(tau, 1)} N/mm² ≤ fyk/(√3 γM0) = ${f(taud, 1)} → ${f(uT, 3)}`, `Bernuzzi, (6.4c); ${NTC} [4.2.4], [4.2.28]`),
-      passo("Taglio ridotto dalla torsione", `Vpl,T,Rd = Vpl,Rd √(1 − τt/(1,25 fyk/(√3 γM0))) = ${f(Vpl, 1)} × √${f(Math.max(rid, 0), 4)} = ${f(VplT, 1)} kN${VEd ? `; VEd/Vpl,T,Rd = ${f(uV, 3)}` : ""}`, "Bernuzzi, (8.34a)"),
+      passo("Taglio ridotto dalla torsione", `Vpl,T,Rd = Vpl,Rd √(1 − τt/(1,25 fyk/(√3 γM0))) = ${f(Vpl, 1)} × √${f(Math.max(rid, 0), 4)} = ${f(VplT, 1)} kN${VEd ? `; VEd/Vpl,T,Rd = ${f(uV, 3)}` : ""}`, `${NTC} [4.2.24]; Bernuzzi, (8.34a)`),
     ],
   };
 }
