@@ -32,3 +32,22 @@ export function verificaFrecce({ d1, d2, L, monta = 0, tipo = "solaio", mensola 
     ],
   };
 }
+
+/** Righe della Tab. 4.2.XIII (letta sulla pagina della Gazzetta): denominatori di δ/h (interpiano) e Δ/H (sommità). */
+export const LIMITI_LATERALI = {
+  industriale: { nome: "Edifici industriali monopiano senza carroponte", d: 150, D: null },
+  monopiano: { nome: "Altri edifici monopiano", d: 300, D: null },
+  multipiano: { nome: "Edifici multipiano", d: 300, D: 500 },
+};
+/** Spostamenti laterali, NTC 2018 §4.2.4.2.2. d relativo di piano e D in sommità in mm, h e H in m (H e D facoltativi). */
+export function verificaLaterale({ d, h, D = null, H = null, tipo = "multipiano" }) {
+  const t = LIMITI_LATERALI[tipo] ?? (() => { throw new Error(`Tipologia «${tipo}» sconosciuta (Tab. 4.2.XIII).`); })();
+  const limd = h * 1000 / t.d, limD = t.D && D != null ? H * 1000 / t.D : null, fonte = "NTC 2018 §4.2.4.2.2, Tab. 4.2.XIII";
+  return {
+    limd, limD, sfruttamento: Math.max(d / limd, limD ? D / limD : 0),
+    passi: [
+      { cosa: "Spostamento relativo di piano", formula: `${t.nome}: δ ≤ h/${t.d} = ${f(h * 1000, 0)}/${t.d} = ${f(limd, 2)} mm → ${f(d, 2)} ${d <= limd ? "≤" : ">"} ${f(limd, 2)}`, fonte },
+      ...(limD ? [{ cosa: "Spostamento in sommità", formula: `Δ ≤ H/${t.D} = ${f(H * 1000, 0)}/${t.D} = ${f(limD, 2)} mm → ${f(D, 2)} ${D <= limD ? "≤" : ">"} ${f(limD, 2)}`, fonte }] : []),
+    ],
+  };
+}

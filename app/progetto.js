@@ -441,7 +441,7 @@ export function scriptTelaio(p, { direzione, valore }, { combinazione = null, no
       ...(haG2 ? [`# γG2 = ${c.G2.join(" oppure ")} sui permanenti non strutturali.`] : []),
       ...(c.combi.length > 1 ? [`# Azioni variabili dominanti a turno: ${[...new Set(c.combi.map((k) => k.dominante))].join(", ")}; le altre con ψ0 (Tab. 2.5.I).`] : []),
       "import json", `casi = ${JSON.stringify(casi)}`, "ris = {c: m.calcola({c: 1}) for c in casi}",
-      `valori = {c: {a.nome: [[x, *ris[c].sollecitazioni(a, x), ris[c].spostamento(a, x)[1]] for x in (a.L * k / ${PARTI_INVILUPPO} for k in range(${PARTI_INVILUPPO + 1}))] for a in m.aste} for c in casi}`,
+      `valori = {c: {a.nome: [[x, *ris[c].sollecitazioni(a, x), *ris[c].spostamento(a, x)[::-1]] for x in (a.L * k / ${PARTI_INVILUPPO} for k in range(${PARTI_INVILUPPO + 1}))] for a in m.aste} for c in casi}`,
       'print("INVILUPPO " + json.dumps({"casi": valori, "equilibrio": {c: ris[c].errore_equilibrio for c in casi}}))');
     combinazione = Object.fromEntries(casi.map((k) => [k, k === "G" ? c.G[0] : k === "G2" ? c.G2[0] : c.combi[0].k[azioneCaso(k)]]));
     nome = "Per il disegno: tutti i carichi con i coefficienti sfavorevoli" + (c.combi.length > 1 ? `, dominante: ${c.combi[0].dominante}` : "");
@@ -461,12 +461,12 @@ export function scriptTelaio(p, { direzione, valore }, { combinazione = null, no
 }
 
 /** Categoria d'uso dei variabili (Tab. 2.5.I) e condizioni ambientali (Tab. 4.1.III) per le verifiche di esercizio. */
-export const ESERCIZIO_BASE = { categoria: "A", ambiente: "ordinarie", frecce: "solaio" };
+export const ESERCIZIO_BASE = { categoria: "A", ambiente: "ordinarie", frecce: "solaio", laterali: "monopiano" };
 export const esercizioDi = (p) => ({ ...ESERCIZIO_BASE, ...(p.esercizio ?? {}) });
 /** Coefficienti delle tre combinazioni di esercizio [2.5.2]-[2.5.4] per l'inviluppo: G sempre 1, Q con ψ quando peggiora. */
 export function coefficientiEsercizio(p) {
   const c = combinazioniEsercizio(esercizioDi(p).categoria), azioni = azioniProgetto(p);
-  return Object.fromEntries(Object.entries(c).map(([k, v]) => [k, { G: [1], G2: [1], Q: v.Q, combi: versiVento(combinazioniVariabili(k, azioni)), rif: v.rif, parti: PARTI_INVILUPPO }]));
+  return Object.fromEntries(Object.entries(c).map(([k, v]) => [k, { G: [1], G2: [1], Q: v.Q, combi: versiVento(combinazioniVariabili(k, azioni)), frecce: versiVento(combinazioniVariabili(k, azioni)), rif: v.rif, parti: PARTI_INVILUPPO }]));
 }
 /**
  * Coefficienti dell'inviluppo SLU, NTC 2018 [2.5.1] e Tab. 2.6.I (colonna A1): G1 sfavorevole γG, favorevole 1,0; G2 1,5 o 0,8; Q favorevole 0.
@@ -491,7 +491,7 @@ export function calcoliTelai(p) {
   return telai(p).map((tl) => ({ telaio: tl.nome, script: scriptTelaio(p, tl, { inviluppo: true }) }));
 }
 /** Cambia quando cambia il modo di fare l'inviluppo: i risultati salvati prima diventano superati. */
-const VERSIONE_INVILUPPO = "inviluppo 7\n";
+const VERSIONE_INVILUPPO = "inviluppo 8\n";
 /** Firma dei calcoli (FNV-1a sugli script): se il modello o i carichi cambiano, cambia e i risultati salvati sono superati. */
 export function firmaCalcoli(p) {
   let h = 0x811c9dc5;
@@ -598,6 +598,40 @@ export function inviluppo(esiti, { coeff, pesi = {} } = {}) {
       const Nmin = c.per[k].Cm - (n - 1) * gG * w.piede;   // compressione minima al piede (negativa = trazione)
       if (!(o.Nmin <= Nmin)) { o.Nmin = Nmin; o.da.Nmin = da(c.per[k].suCm); }
     });
+  }
+  return out;
+}
+/** Riga della Tab. 4.2.XIII: con più piani «multipiano», con uno solo quella scelta nelle Preferenze. */
+export const tipoLaterale = (p) => (new Set(p.pilastri.map((c) => c.piano)).size > 1 ? "multipiano" : esercizioDi(p).laterali);
+/**
+ * Spostamenti laterali dei telai [mm] nella combinazione caratteristica [2.5.2], NTC 2018 §4.2.4.2.2: relativo di piano (testa meno piede
+ * di ogni pilastro) e in sommità (testa dell'ultimo pilastro del filo, altezza H dalla fondazione). Permanenti sempre presenti, variabili solo
+ * dove peggiorano, nei due segni. Per ogni telaio: un valore per piano e uno in sommità, quelli con il rapporto più alto.
+ */
+export function spostamentiLaterali(p, esiti) {
+  const m = modelloCalcolo(p), combi = coefficientiInviluppo(p).frecce, col = m.aste.filter((a) => a.tipo === "pilastro"), out = [];
+  for (const { telaio, valori: { casi } } of esiti) {
+    const nomiQ = Object.keys(casi).filter((c) => c !== "G" && c !== "G2"), t = { telaio, piani: [], sommita: null };
+    const estremo = (val) => {
+      const g = val("G") + (casi.G2 ? val("G2") : 0); let best = { v: 0, su: [] };
+      for (const { k } of combi) for (const s of [1, -1]) {
+        const su = nomiQ.map((c) => ({ c, v: (k[azioneCaso(c)] ?? 1) * val(c) })).filter((q) => q.v * s > 0), v = g + su.reduce((a, q) => a + q.v, 0);
+        if (Math.abs(v) > Math.abs(best.v)) best = { v, su: su.map((q) => nomeCaso(q.c)) };
+      }
+      return best;
+    };
+    for (const a of col) {
+      const pts = casi.G[a.elemento]; if (!pts || pts[0].length < 6) continue;
+      const A = m.nodi[a.i - 1], B = m.nodi[a.j - 1], dx = (c, i) => (casi[c][a.elemento]?.at(i)[5] ?? 0) * 1000, h = B.z - A.z;
+      const r = estremo((c) => dx(c, -1) - dx(c, 0)), piano = p.pilastri.find((c) => c.id === a.elemento).piano, d = Math.abs(r.v);
+      const gia = t.piani.find((x) => x.piano === piano), riga = { piano, pilastro: a.elemento, h, d, su: r.su };
+      if (!gia) t.piani.push(riga); else if (d / h > gia.d / gia.h) Object.assign(gia, riga);
+      if (!col.some((c) => c.i === a.j)) {
+        const s = estremo((c) => dx(c, -1)), H = B.z - p.piani[0].quota, D = Math.abs(s.v);
+        if (!t.sommita || D / H > t.sommita.D / t.sommita.H) t.sommita = { pilastro: a.elemento, H, D, su: s.su };
+      }
+    }
+    if (t.piani.length) out.push(t);
   }
   return out;
 }
