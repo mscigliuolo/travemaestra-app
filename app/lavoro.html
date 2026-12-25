@@ -73,11 +73,11 @@
       <p class="nota">In zona sismica l'acciaio deve essere B450C (NTC 2018 §11.3.2.1). Tutte le grandezze sono nella Libreria, scheda Materiali.</p>
     </fieldset>
     <fieldset data-scheda="Combinazioni" hidden>
-      <div class="due"><label>γ<sub>G</sub> permanenti <input name="gG" type="number" step="0.05" min="0" value="1.3"></label><label>γ<sub>Q</sub> variabili <input name="gQ" type="number" step="0.05" min="0" value="1.5"></label></div>
-      <p class="nota">Combinazione fondamentale SLU, NTC 2018 [2.5.1] e Tab. 2.6.I. Qui i permanenti strutturali e non strutturali hanno lo stesso coefficiente.</p>
+      <div class="due"><label>γ<sub>G1</sub> permanenti strutturali <input name="gG" type="number" step="0.05" min="0" value="1.3"></label><label>γ<sub>G2</sub> non strutturali <input name="gG2" type="number" step="0.05" min="0" value="1.5" title="Vuoto: come γG1"></label><label>γ<sub>Q</sub> variabili <input name="gQ" type="number" step="0.05" min="0" value="1.5"></label></div>
+      <p class="nota">Combinazione fondamentale SLU, NTC 2018 [2.5.1] e Tab. 2.6.I. I permanenti favorevoli hanno 1,0 (G1) e 0,8 (G2), i variabili favorevoli si omettono. G2, categoria e neve si scrivono nelle proprietà di ogni solaio; con più azioni variabili ognuna è a turno la dominante e le altre hanno ψ0.</p>
       <div class="due"><label>Categoria dei variabili <select name="categoria"></select></label><label>Condizioni ambientali <select name="ambiente"></select></label></div>
       <label>Limiti delle frecce <select name="frecce"></select></label>
-      <p class="nota">Verifiche di esercizio: ψ1 e ψ2 dalla Tab. 2.5.I, limiti delle fessure dalle Tab. 4.1.III e 4.1.IV, delle frecce dalla Tab. 4.2.XII (NTC 2018 §2.5.3, §4.1.2.2, §4.2.4.2.1).</p>
+      <p class="nota">Verifiche di esercizio: ψ0, ψ1 e ψ2 dalla Tab. 2.5.I, limiti delle fessure dalle Tab. 4.1.III e 4.1.IV, delle frecce dalla Tab. 4.2.XII (NTC 2018 §2.5.3, §4.1.2.2, §4.2.4.2.1).</p>
     </fieldset>
     <fieldset data-scheda="Piani" hidden>
       <label>Campate in x [m] <input name="lx" value="5; 5"></label>

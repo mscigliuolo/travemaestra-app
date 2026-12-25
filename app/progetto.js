@@ -4,6 +4,8 @@
 import { calcestruzzo } from "./materiali.js";
 import { CLASSI_LEGNO } from "./legno.js";
 import { combinazioniEsercizio } from "./esercizio_ca.js";
+import { AZIONI, GAMMA, combinazioniVariabili, elencoCombinazioni } from "./combinazioni.js";
+import { norma } from "./normative.js";
 import { CATALOGO_PROFILI } from "./profili_catalogo.js";
 import { nomeTubo, proprietaTubo } from "./tubi_acciaio.js";
 import { nomeAngolare } from "./angolari_acciaio.js";
@@ -157,11 +159,17 @@ export function trave(p, idA, idB, idPiano, { b = 30, h = 50, ...mat } = {}) {
  * Solaio rettangolare fra i fili di due angoli opposti. Orditura "x" o "y": la direzione in cui corrono i travetti.
  * g = permanenti portati più peso proprio del solaio, q = variabile, in kN/m².
  */
-export function solaio(p, idA, idB, idPiano, { g = 5, q = 2, orditura = "x" } = {}) {
+/**
+ * Solaio con i carichi in kN/m²: g permanente strutturale (G1, e i portati ben definiti: Tab. 2.6.I, nota 1), g2 permanente non strutturale,
+ * q carico d'uso con la sua categoria (se manca, quella delle Preferenze), neve carico neve in copertura già calcolato (§3.4).
+ */
+export function solaio(p, idA, idB, idPiano, { g = 5, q = 2, orditura = "x", g2 = 0, categoria = "", neve = 0 } = {}) {
   const A = filo(p, idA), B = filo(p, idB); piano(p, idPiano);
   if (uguale(A.x, B.x) || uguale(A.y, B.y)) errore("I due fili devono essere angoli opposti di un rettangolo.");
   if (!["x", "y"].includes(orditura)) errore('Orditura "x" oppure "y".');
-  const e = { id: nuovoId(p, "S"), piano: idPiano, x0: Math.min(A.x, B.x), x1: Math.max(A.x, B.x), y0: Math.min(A.y, B.y), y1: Math.max(A.y, B.y), g, q, orditura };
+  if (![g, q, g2, neve].every((v) => v >= 0)) errore("I carichi del solaio devono essere numeri non negativi.");
+  if (categoria && AZIONI[categoria]?.gruppo !== "carichi d'uso") errore(`Categoria ${categoria} sconosciuta: da A a H (Tab. 2.5.I).`);
+  const e = { id: nuovoId(p, "S"), piano: idPiano, x0: Math.min(A.x, B.x), x1: Math.max(A.x, B.x), y0: Math.min(A.y, B.y), y1: Math.max(A.y, B.y), g, q, orditura, ...(g2 ? { g2 } : {}), ...(categoria ? { categoria } : {}), ...(neve ? { neve } : {}) };
   p.solai.push(e);
   return e;
 }
@@ -205,12 +213,47 @@ export function edificioTipo(p, { lx = [5, 5], ly = [4.5], h = [3.2, 3], materia
 /** Estremi di una trave in coordinate. */
 const estremi = (p, t) => { const A = filo(p, t.a), B = filo(p, t.b); return { A, B, z: piano(p, t.piano).quota }; };
 
+// --- azioni e coefficienti ---
+/** γG2 sfavorevole e favorevole (Tab. 2.6.I, colonna A1); null se la norma del lavoro non distingue G2: allora sta insieme a G1. */
+export function coefficientiG2(p) {
+  if (p.combinazione.G2 != null) return [p.combinazione.G2, GAMMA.A1.G2[1]];
+  return p.norma === "NTC 2018" ? GAMMA.A1.G2 : null;
+}
+/**
+ * Azioni variabili presenti nei solai: id è il suffisso dei casi di carico ("" per la categoria delle Preferenze, altrimenti la categoria o la neve).
+ * Con una norma diversa dalle NTC i ψ0 non si applicano: una sola azione con tutti i variabili a γQ.
+ */
+export function azioniProgetto(p) {
+  const base = esercizioDi(p).categoria, id = new Set();
+  for (const s of p.solai) for (const c of Object.keys(variabiliSolaio(p, s))) id.add(c);
+  return [...id].sort((a, b) => ordineAzioni.indexOf(a) - ordineAzioni.indexOf(b)).map((k) => ({ id: k, tipo: k || base }));
+}
+const ordineAzioni = ["", ...Object.keys(AZIONI)];
+function variabiliSolaio(p, s) {
+  const base = esercizioDi(p).categoria, out = {};
+  if (s.q > 0) out[(s.categoria ?? base) === base ? "" : s.categoria] = s.q;
+  if (s.neve > 0) out[(p.sito?.quota ?? 0) > 1000 ? "neveAlta" : "neve"] = s.neve;
+  return out;
+}
+const combinaSLU = (p, azioni) => p.norma === "NTC 2018" ? combinazioniVariabili("fondamentale", azioni, p.combinazione.Q)
+  : [{ dominante: null, k: Object.fromEntries(azioni.map((a) => [a.id, p.combinazione.Q])) }];
+/** Combinazioni [2.5.1]-[2.5.7] del lavoro, scritte per esteso (con i γ delle Preferenze). */
+export const combinazioniProgetto = (p) => elencoCombinazioni({ g2: p.solai.some((s) => s.g2 > 0), azioni: azioniProgetto(p),
+  gamma: { G1: [p.combinazione.G, 1], G2: coefficientiG2(p) ?? [p.combinazione.G, 1], Q: p.combinazione.Q } });
+/** Carico delle masse sismiche [kN], G1 + G2 + Σψ2 Q [2.5.7], su tutto il modello. */
+export function pesoSismico(p) {
+  const m = modelloCalcolo(p), k = combinazioniVariabili("sismica", azioniProgetto(p))[0].k;
+  return m.aste.reduce((s, a) => s + (a.g + a.g2 + Object.entries(a.qc).reduce((t, [c, v]) => t + k[c] * v, 0)) * lunghezza(m, a), 0);
+}
+const lunghezza = (m, a) => { const A = m.nodi[a.i - 1], B = m.nodi[a.j - 1]; return Math.hypot(B.x - A.x, B.y - A.y, B.z - A.z); };
+
 /**
  * Carichi dei solai sulle travi. Un solaio ordito in x scarica sulle travi parallele a y lungo i suoi lati x0 e x1,
- * ognuna per metà della luce dei travetti (schema di travetti appoggiati). Restituisce per trave g e q in kN/m con il conto.
+ * ognuna per metà della luce dei travetti (schema di travetti appoggiati). Restituisce per trave g (G1), g2, q (tutti i variabili)
+ * e qc (variabili per azione) in kN/m con il conto. Se la norma non distingue G2, g2 finisce in g.
  */
 export function ripartizione(p) {
-  const out = new Map(p.travi.map((t) => [t.id, { g: 0, q: 0, conti: [] }]));
+  const out = new Map(p.travi.map((t) => [t.id, { g: 0, g2: 0, q: 0, qc: {}, conti: [] }])), separa = coefficientiG2(p) != null;
   const note = [];
   for (const s of p.solai) {
     const luce = s.orditura === "x" ? s.x1 - s.x0 : s.y1 - s.y0, larghezza = luce / 2;
@@ -225,8 +268,12 @@ export function ripartizione(p) {
       if (!ok) continue;
       trovate++;
       const r = out.get(t.id);
-      r.g += s.g * larghezza; r.q += s.q * larghezza;
-      r.conti.push(`${s.id}: luce dei travetti ${arrot(luce)} m, metà = ${arrot(larghezza)} m → g = ${s.g} × ${arrot(larghezza)} = ${arrot(s.g * larghezza)} kN/m, q = ${s.q} × ${arrot(larghezza)} = ${arrot(s.q * larghezza)} kN/m`);
+      const g2 = s.g2 ?? 0, neve = s.neve ?? 0;
+      r.g += s.g * larghezza; r.q += s.q * larghezza + neve * larghezza;
+      if (g2) r[separa ? "g2" : "g"] += g2 * larghezza;
+      for (const [c, v] of Object.entries(variabiliSolaio(p, s))) r.qc[c] = (r.qc[c] ?? 0) + v * larghezza;
+      r.conti.push(`${s.id}: luce dei travetti ${arrot(luce)} m, metà = ${arrot(larghezza)} m → g = ${s.g} × ${arrot(larghezza)} = ${arrot(s.g * larghezza)} kN/m, q = ${s.q} × ${arrot(larghezza)} = ${arrot(s.q * larghezza)} kN/m`
+        + (s.categoria ? ` (categoria ${s.categoria})` : "") + (g2 ? `, g2 = ${g2} × ${arrot(larghezza)} = ${arrot(g2 * larghezza)} kN/m` : "") + (neve ? `, neve = ${neve} × ${arrot(larghezza)} = ${arrot(neve * larghezza)} kN/m` : ""));
     }
     if (trovate < 2) note.push({ testo: `Il solaio ${s.id} non ha travi su entrambi i lati di appoggio: il suo carico va in parte perso.`, elementi: [s.id] });
   }
@@ -243,13 +290,13 @@ export function modelloCalcolo(p) {
   };
   for (const c of p.pilastri) {
     const f = filo(p, c.filo), sotto = pianoSotto(p, c.piano);
-    aste.push({ id: aste.length + 1, elemento: c.id, tipo: "pilastro", i: nodoDi(f, sotto.quota).id, j: nodoDi(f, piano(p, c.piano).quota).id, sez: sezioneElemento(p, c), g: sezioneElemento(p, c).peso, q: 0 });
+    aste.push({ id: aste.length + 1, elemento: c.id, tipo: "pilastro", i: nodoDi(f, sotto.quota).id, j: nodoDi(f, piano(p, c.piano).quota).id, sez: sezioneElemento(p, c), g: sezioneElemento(p, c).peso, g2: 0, q: 0, qc: {} });
   }
   const { carichi, note: noteSolai } = ripartizione(p);
   note.push(...noteSolai);
   for (const t of p.travi) {
     const { A, B, z } = estremi(p, t), r = carichi.get(t.id), sez = sezioneElemento(p, t), pp = sez.peso;
-    aste.push({ id: aste.length + 1, elemento: t.id, tipo: "trave", i: nodoDi(A, z).id, j: nodoDi(B, z).id, sez, g: pp + r.g, q: r.q,
+    aste.push({ id: aste.length + 1, elemento: t.id, tipo: "trave", i: nodoDi(A, z).id, j: nodoDi(B, z).id, sez, g: pp + r.g, g2: r.g2, q: r.q, qc: r.qc,
       conti: [`peso proprio (${MATERIALI[sez.materiale]}): ${sez.contoPeso}`, ...r.conti] });
   }
   // nodi di piano senza pilastro sotto né sopra: la trave appoggia su un'altra trave
@@ -277,11 +324,12 @@ export function telai(p) {
 
 /**
  * Script Python del telaio piano scelto, per il motore 2D: ascissa lungo la direzione del telaio, z in verticale.
- * combinazione: coefficienti dei casi G e Q (di norma quelli del progetto); nome: etichetta della combinazione nel commento.
+ * combinazione: coefficienti dei casi G, G2 e Q (se manca, la fondamentale con la prima azione dominante; le altre restano in un commento);
+ * nome: etichetta della combinazione nel commento. Con più azioni variabili ognuna è un caso: Q, Q_H, Q_neve…
  * inviluppo: il variabile di ogni trave è un caso a sé (Q_id) e lo script stampa i valori di ogni caso calcolato da solo,
  * in PARTI_INVILUPPO + 1 sezioni per asta, per l'inviluppo per sovrapposizione degli effetti.
  */
-export function scriptTelaio(p, { direzione, valore }, { combinazione = p.combinazione, nome = "Combinazione fondamentale SLU (NTC 2018 §2.5.3)", inviluppo = false } = {}) {
+export function scriptTelaio(p, { direzione, valore }, { combinazione = null, nome = "Combinazione fondamentale SLU (NTC 2018 §2.5.3)", inviluppo = false } = {}) {
   const m = modelloCalcolo(p), nodo = (id) => m.nodi[id - 1], coord = direzione === "x" ? "y" : "x";
   const dentro = (a) => uguale(nodo(a.i)[coord], valore) && uguale(nodo(a.j)[coord], valore);
   const aste = m.aste.filter(dentro).filter((a) => !(a.tipo === "trave" && uguale(nodo(a.i)[direzione], nodo(a.j)[direzione])));
@@ -301,48 +349,67 @@ export function scriptTelaio(p, { direzione, valore }, { combinazione = p.combin
     righe.push(`${a.elemento.toLowerCase()} = m.asta(${pt(nodo(a.i))}, ${pt(nodo(a.j))}, ${nomeSez(a.sez)}, nome=${JSON.stringify(a.elemento)})`);
     // peso proprio e solai per le travi; peso proprio per i pilastri (carico verticale per metro di asta)
     if (a.g) righe.push(`m.carico_distribuito(${a.elemento.toLowerCase()}, ${-arrot(a.g)}, caso="G")`);
-    if (a.q) righe.push(`m.carico_distribuito(${a.elemento.toLowerCase()}, ${-arrot(a.q)}, caso="${inviluppo ? casoQ(a.elemento) : "Q"}")`);
+    if (a.g2) righe.push(`m.carico_distribuito(${a.elemento.toLowerCase()}, ${-arrot(a.g2)}, caso="G2")`);
+    for (const [c, v] of Object.entries(a.qc)) if (v) righe.push(`m.carico_distribuito(${a.elemento.toLowerCase()}, ${-arrot(v)}, caso="${inviluppo ? casoQ(a.elemento, c) : "Q" + (c && "_" + c)}")`);
   }
+  const haG2 = aste.some((a) => a.g2), presenti = azioniProgetto(p).filter((z) => aste.some((a) => a.qc[z.id]));
+  if (haG2 || presenti.some((z) => z.id)) righe.splice(righe.findIndex((x) => x.startsWith("# Carichi:")) + 1, 0,
+    `# ${[...(haG2 ? ["G2 = permanenti non strutturali"] : []), ...presenti.filter((z) => z.id).map((z) => `suffisso _${z.id} = ${AZIONI[z.tipo].nome}`)].join("; ")}.`);
   const base = new Set(aste.flatMap((a) => [a.i, a.j]).filter((id) => nodo(id).vincolo === "incastro"));
   if (!base.size) errore("Il telaio non tocca la fondazione: manca almeno un pilastro al primo piano.");
   for (const id of base) righe.push(`m.vincolo(${pt(nodo(id))}, "incastro")`);
   if (inviluppo) {
-    const casi = ["G", ...aste.filter((a) => a.q).map((a) => casoQ(a.elemento))], c = coefficientiInviluppo(p);
+    const casi = ["G", ...(haG2 ? ["G2"] : []), ...aste.flatMap((a) => Object.keys(a.qc).filter((k) => a.qc[k]).map((k) => casoQ(a.elemento, k)))], c = coefficientiInviluppo(p);
     righe.push("", `# Inviluppo SLU (${c.rif}): ogni caso calcolato da solo, con coefficiente 1. La pagina combina in ogni sezione`,
       `# γG = ${c.G.join(" oppure ")} e γQ = ${c.Q} sulle sole travi il cui variabile peggiora l'effetto (disposizione a scacchiera).`,
+      ...(haG2 ? [`# γG2 = ${c.G2.join(" oppure ")} sui permanenti non strutturali.`] : []),
+      ...(c.combi.length > 1 ? [`# Azioni variabili dominanti a turno: ${c.combi.map((k) => k.dominante).join(", ")}; le altre con ψ0 (Tab. 2.5.I).`] : []),
       "import json", `casi = ${JSON.stringify(casi)}`, "ris = {c: m.calcola({c: 1}) for c in casi}",
       `valori = {c: {a.nome: [[x, *ris[c].sollecitazioni(a, x), ris[c].spostamento(a, x)[1]] for x in (a.L * k / ${PARTI_INVILUPPO} for k in range(${PARTI_INVILUPPO + 1}))] for a in m.aste} for c in casi}`,
       'print("INVILUPPO " + json.dumps({"casi": valori, "equilibrio": {c: ris[c].errore_equilibrio for c in casi}}))');
-    combinazione = Object.fromEntries([["G", c.G[0]], ...casi.slice(1).map((k) => [k, c.Q])]);
-    nome = "Per il disegno: tutti i carichi con i coefficienti sfavorevoli";
+    combinazione = Object.fromEntries(casi.map((k) => [k, k === "G" ? c.G[0] : k === "G2" ? c.G2[0] : c.combi[0].k[azioneCaso(k)]]));
+    nome = "Per il disegno: tutti i carichi con i coefficienti sfavorevoli" + (c.combi.length > 1 ? `, dominante: ${c.combi[0].dominante}` : "");
   }
-  const presente = (c) => c === "G" || c === "Q" ? aste.some((a) => a[c.toLowerCase()]) : true;
+  let altre = [];
+  if (!combinazione) {
+    const g2 = coefficientiG2(p), [prima, ...resto] = combinaSLU(p, presenti).map((c) => ({ ...c, comb: { G: p.combinazione.G, ...(haG2 ? { G2: g2[0] } : {}), ...Object.fromEntries(presenti.map((z) => ["Q" + (z.id && "_" + z.id), c.k[z.id]])) } }));
+    combinazione = prima.comb; altre = resto;
+    if (resto.length) nome += `, dominante: ${prima.dominante}`;
+  }
+  const presente = (c) => c === "G" ? aste.some((a) => a.g) : c === "Q" ? aste.some((a) => a.qc[""]) : true;
   const comb = Object.entries(combinazione).filter(([c, k]) => k > 0 && presente(c));
   righe.push("", `# ${nome}: ${comb.map(([c, k]) => `${k} ${c}`).join(" + ")}`);
   righe.push(`r = m.calcola({${comb.map(([c, k]) => `${JSON.stringify(c)}: ${k}`).join(", ")}})`);
+  for (const c of altre) righe.push(`# dominante ${c.dominante}: r = m.calcola({${Object.entries(c.comb).filter(([, k]) => k > 0).map(([n, k]) => `${JSON.stringify(n)}: ${k}`).join(", ")}})`);
   return righe.join("\n") + "\n";
 }
 
-/** Coefficienti dell'inviluppo SLU, NTC 2018 [2.5.1] e Tab. 2.6.I (colonna A1): G sfavorevole γG, favorevole 1,0; Q sfavorevole γQ, favorevole 0. */
 /** Categoria d'uso dei variabili (Tab. 2.5.I) e condizioni ambientali (Tab. 4.1.III) per le verifiche di esercizio. */
 export const ESERCIZIO_BASE = { categoria: "A", ambiente: "ordinarie", frecce: "solaio" };
 export const esercizioDi = (p) => ({ ...ESERCIZIO_BASE, ...(p.esercizio ?? {}) });
 /** Coefficienti delle tre combinazioni di esercizio [2.5.2]-[2.5.4] per l'inviluppo: G sempre 1, Q con ψ quando peggiora. */
 export function coefficientiEsercizio(p) {
-  const c = combinazioniEsercizio(esercizioDi(p).categoria);
-  return Object.fromEntries(Object.entries(c).map(([k, v]) => [k, { G: [1], Q: v.Q, rif: v.rif, parti: PARTI_INVILUPPO }]));
+  const c = combinazioniEsercizio(esercizioDi(p).categoria), azioni = azioniProgetto(p);
+  return Object.fromEntries(Object.entries(c).map(([k, v]) => [k, { G: [1], G2: [1], Q: v.Q, combi: combinazioniVariabili(k, azioni), rif: v.rif, parti: PARTI_INVILUPPO }]));
 }
+/**
+ * Coefficienti dell'inviluppo SLU, NTC 2018 [2.5.1] e Tab. 2.6.I (colonna A1): G1 sfavorevole γG, favorevole 1,0; G2 1,5 o 0,8; Q favorevole 0.
+ * combi: per ogni azione variabile dominante, il coefficiente di ogni azione (γQ, oppure γQ ψ0 se accompagna). frecce: combinazione rara [2.5.2].
+ */
 export function coefficientiInviluppo(p) {
-  const { G, Q } = p.combinazione;
-  return { G: [G, 1], Q, rif: "NTC 2018 [2.5.1], Tab. 2.6.I (colonna A1)", parti: PARTI_INVILUPPO };
+  const { G, Q } = p.combinazione, azioni = azioniProgetto(p);
+  return { G: [G, 1], G2: coefficientiG2(p) ?? [G, 1], Q, combi: combinaSLU(p, azioni), frecce: combinazioniVariabili("rara", azioni),
+    rif: p.norma === "NTC 2018" ? "NTC 2018 [2.5.1], Tab. 2.6.I (colonna A1)" : `${norma(p.norma).rifComb}; permanenti favorevoli con 1,0`, parti: PARTI_INVILUPPO };
 }
 /**
  * Sezioni in cui si leggono le sollecitazioni: parti + 1 punti per asta. Agli estremi (momenti d'appoggio, tagli) i valori sono esatti;
  * il massimo in campata cade di solito fra due punti e si trova esatto con la parabola per i tre punti vicini (carichi uniformi).
  */
 const PARTI_INVILUPPO = 50;
-/** Nome del caso di carico variabile di una trave nello script dell'inviluppo. */
-export const casoQ = (id) => `Q_${id}`;
+/** Nome del caso di carico variabile di una trave nello script dell'inviluppo: Q_T9, oppure Q_T9_H, Q_T9_neve per le altre azioni. */
+export const casoQ = (id, azione = "") => `Q_${id}${azione && "_" + azione}`;
+const azioneCaso = (c) => c.split("_")[2] ?? "";
+const nomeCaso = (c) => { const [, id, z] = c.split("_"); return z ? `${id} (${AZIONI[z]?.breve ?? z})` : id; };
 /** Tutti i calcoli da fare: uno script per telaio, con un caso G e un caso Q per ogni trave caricata. */
 export function calcoliTelai(p) {
   return telai(p).map((tl) => ({ telaio: tl.nome, script: scriptTelaio(p, tl, { inviluppo: true }) }));
@@ -352,7 +419,8 @@ const VERSIONE_INVILUPPO = "inviluppo 7\n";
 /** Firma dei calcoli (FNV-1a sugli script): se il modello o i carichi cambiano, cambia e i risultati salvati sono superati. */
 export function firmaCalcoli(p) {
   let h = 0x811c9dc5;
-  for (const ch of VERSIONE_INVILUPPO + JSON.stringify(p.combinazione) + JSON.stringify(esercizioDi(p)) + calcoliTelai(p).map((c) => c.script).join("\n")) { h ^= ch.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+  const combi = azioniProgetto(p).length > 1 ? JSON.stringify(coefficientiInviluppo(p).combi) : "";   // la norma decide se c'è ψ0
+  for (const ch of VERSIONE_INVILUPPO + combi + JSON.stringify(p.combinazione) + JSON.stringify(esercizioDi(p)) + calcoliTelai(p).map((c) => c.script).join("\n")) { h ^= ch.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
   return h.toString(16).padStart(8, "0");
 }
 /** Valori dei singoli casi stampati dallo script dell'inviluppo (riga «INVILUPPO {...}» nel testo del motore). */
@@ -365,6 +433,7 @@ const virgola = (v) => String(v).replace(".", ",");
 /**
  * Inviluppo delle sollecitazioni per elemento, per sovrapposizione degli effetti (calcolo elastico lineare).
  * esiti: [{ telaio, valori }], valori = { casi: { G | Q_id: { asta: [[x, N, V, M], ...] } } } con ogni caso calcolato da solo.
+ * Con più azioni variabili (coeff.combi) ognuna è a turno la dominante; con il caso G2, γG2 è sfavorevole o favorevole per conto suo.
  * In ogni sezione: massimo = max su γG ∈ {sfavorevole, 1,0} di γG·G + γQ·Σ(contributi Q positivi), minimo con i negativi:
  * ogni campata porta il variabile solo dove peggiora l'effetto (è l'inviluppo di tutte le disposizioni a scacchiera).
  * Convenzioni del motore: N positivo a trazione, M positivo con fibre inferiori tese.
@@ -374,77 +443,80 @@ const virgola = (v) => String(v).replace(".", ",");
  * Momenti e tagli restano per telaio (piano di flessione). Restituisce valori positivi [kN, kNm] con, in «da», da dove vengono.
  */
 export function inviluppo(esiti, { coeff, pesi = {} } = {}) {
-  const out = {}, colonne = new Map();
+  const out = {}, colonne = new Map(), haG2 = esiti.some((e) => e.valori?.casi?.G2), combi = coeff.combi ?? [{ dominante: null, k: {} }];
+  // varianti: γG1 × γG2 × azione dominante; lo sforzo normale dei pilastri si somma fra i telai a parità di variante
+  const varianti = coeff.G.flatMap((gG) => (haG2 ? coeff.G2 ?? [1] : [0]).flatMap((gG2) => combi.map((_, c) => ({ gG, gG2, c }))));
+  const testo = (v, su) => `γG = ${virgola(v.gG)}${haG2 ? `, γG2 = ${virgola(v.gG2)}` : ""}, variabili ${su.length ? "su " + su.map(nomeCaso).join(", ") + (combi.length > 1 ? `, dominante: ${combi[v.c].dominante}` : "") : "assenti"}`;
   for (const { telaio, valori } of esiti) {
     const casi = valori?.casi ?? errore(`${telaio}: mancano i valori dei casi di carico.`), G = casi.G ?? errore(`${telaio}: manca il caso G.`);
-    const nomiQ = Object.keys(casi).filter((c) => c !== "G");
+    const nomiQ = Object.keys(casi).filter((c) => c !== "G" && c !== "G2"), kQ = combi.map((k) => Object.fromEntries(nomiQ.map((c) => [c, k.k[azioneCaso(c)] ?? coeff.Q])));
     for (const [nome, pg] of Object.entries(G)) {
       const o = out[nome] ??= { Mpos: 0, Mneg_i: 0, Mneg_j: 0, Mneg: 0, VEd: 0, NEd: 0, Nt: 0, da: {}, x: {}, telai: [], piani: {} };
       if (!o.telai.includes(telaio)) o.telai.push(telaio);
-      const L = pg.at(-1)[0];
-      // in ogni sezione e per ogni grandezza (1 = N, 2 = V, 3 = M): somma dei contributi Q positivi e negativi, e quali campate
+      const L = pg.at(-1)[0], pg2 = casi.G2?.[nome];
+      // in ogni sezione, per ogni grandezza (1 = N, 2 = V, 3 = M) e per ogni dominante: somma dei contributi Q positivi e negativi, già moltiplicati, e quali campate
       const sez = pg.map((g, i) => {
-        const r = { x: g[0], G: g };
-        for (const j of [1, 2, 3]) {
+        const r = { x: g[0], G: g, G2: pg2?.[i] ?? [0, 0, 0, 0] };
+        for (const j of [1, 2, 3]) r[j] = kQ.map((k) => {
           let pos = 0, neg = 0; const su = [], giu = [];
-          for (const c of nomiQ) { const v = casi[c][nome]?.[i]?.[j] ?? 0; if (v > 0) { pos += v; su.push(c); } else if (v < 0) { neg += v; giu.push(c); } }
-          r[j] = { pos, neg, su, giu };
-        }
+          for (const c of nomiQ) { const v = k[c] * (casi[c][nome]?.[i]?.[j] ?? 0); if (v > 0) { pos += v; su.push(c); } else if (v < 0) { neg += v; giu.push(c); } }
+          return { pos, neg, su, giu };
+        });
         return r;
       });
-      const estremo = (s, j, segno, gG) => gG * s.G[j] + coeff.Q * (segno > 0 ? s[j].pos : s[j].neg);
-      const fonte = (x, gG, c) => `${telaio}, x = ${virgola(x.toFixed(2))} m: γG = ${virgola(gG)}, variabili ${c.length ? "su " + c.map((k) => k.slice(2)).join(", ") : "assenti"}`;
-      let campata = null;   // sezione, γG e travi caricate del massimo positivo, per il vertice della parabola
-      const prova = (k, v, s, j, segno, gG) => {
-        if (v > o[k] + 1e-12) { o[k] = v; o.da[k] = fonte(s.x, gG, segno > 0 ? s[j].su : s[j].giu); o.x[k] = s.x; if (k === "Mpos") campata = { i: sez.indexOf(s), gG, su: s[j].su }; }
+      const estremo = (s, j, segno, v) => v.gG * s.G[j] + v.gG2 * s.G2[j] + (segno > 0 ? s[j][v.c].pos : s[j][v.c].neg);
+      const fonte = (x, v, su) => `${telaio}, x = ${virgola(x.toFixed(2))} m: ${testo(v, su)}`;
+      let campata = null;   // sezione, coefficienti e travi caricate del massimo positivo, per il vertice della parabola
+      const prova = (k, val, s, j, segno, v) => {
+        if (val > o[k] + 1e-12) { o[k] = val; o.da[k] = fonte(s.x, v, segno > 0 ? s[j][v.c].su : s[j][v.c].giu); o.x[k] = s.x; if (k === "Mpos") campata = { i: sez.indexOf(s), v, su: s[j][v.c].su }; }
       };
       const pt = o.piani[telaio] ??= { M: 0, V: 0 };
-      for (const s of sez) for (const gG of coeff.G) {
-        const Mmax = estremo(s, 3, 1, gG), Mmin = estremo(s, 3, -1, gG), Vmax = estremo(s, 2, 1, gG), Vmin = estremo(s, 2, -1, gG);
-        prova("Mpos", Mmax, s, 3, 1, gG);
-        prova(s.x <= L / 2 ? "Mneg_i" : "Mneg_j", -Mmin, s, 3, -1, gG);
-        prova("Mneg", -Mmin, s, 3, -1, gG);
-        prova("VEd", Vmax, s, 2, 1, gG); prova("VEd", -Vmin, s, 2, -1, gG);
+      for (const s of sez) for (const v of varianti) {
+        const Mmax = estremo(s, 3, 1, v), Mmin = estremo(s, 3, -1, v), Vmax = estremo(s, 2, 1, v), Vmin = estremo(s, 2, -1, v);
+        prova("Mpos", Mmax, s, 3, 1, v);
+        prova(s.x <= L / 2 ? "Mneg_i" : "Mneg_j", -Mmin, s, 3, -1, v);
+        prova("Mneg", -Mmin, s, 3, -1, v);
+        prova("VEd", Vmax, s, 2, 1, v); prova("VEd", -Vmin, s, 2, -1, v);
         pt.M = Math.max(pt.M, Mmax, -Mmin); pt.V = Math.max(pt.V, Vmax, -Vmin);
       }
       // frecce (NTC 2018 §4.2.4.2.1): abbassamento rispetto alla corda fra gli estremi, in mm, verso il basso positivo.
-      // δ1 dai permanenti; δ2 dai variabili delle sole travi che abbassano quella sezione; combinazione caratteristica (coefficienti 1).
+      // δ1 dai permanenti; δ2 dai variabili delle sole travi che abbassano quella sezione; combinazione caratteristica [2.5.2] (1, e ψ0 per le azioni d'accompagnamento).
       if (pg[0].length > 4 && !o.freccia) {
         const rel = (pts) => pts.map((g) => -(g[4] - (pts[0][4] + (pts.at(-1)[4] - pts[0][4]) * g[0] / L)) * 1000);
-        const fG = rel(pg), fQ = nomiQ.map((c) => ({ c, f: casi[c][nome] ? rel(casi[c][nome]) : pg.map(() => 0) }));
+        const fG1 = rel(pg), fG2 = pg2 ? rel(pg2) : null, fG = fG1.map((v, i) => v + (fG2?.[i] ?? 0)), fQ = nomiQ.map((c) => ({ c, f: casi[c][nome] ? rel(casi[c][nome]) : pg.map(() => 0) }));
         const fr = { d1: 0, d2: 0, tot: 0, x: 0, L, su: [] };
-        fG.forEach((g, i) => {
-          const giu = fQ.filter((q) => q.f[i] > 0), d2 = giu.reduce((s, q) => s + q.f[i], 0);
-          if (g + d2 > fr.tot) Object.assign(fr, { tot: g + d2, d1: g, x: pg[i][0], su: giu.map((q) => q.c.slice(2)) });
+        for (const { k } of coeff.frecce ?? [{ k: {} }]) fG.forEach((g, i) => {
+          const giu = fQ.map((q) => ({ c: q.c, f: (k[azioneCaso(q.c)] ?? 1) * q.f[i] })).filter((q) => q.f > 0), d2 = giu.reduce((s, q) => s + q.f, 0);
+          if (g + d2 > fr.tot) Object.assign(fr, { tot: g + d2, d1: g, x: pg[i][0], su: giu.map((q) => nomeCaso(q.c)) });
           fr.d2 = Math.max(fr.d2, d2);
         });
         o.freccia = fr;
       }
       // vertice della parabola per tre punti equidistanti, con la stessa disposizione dei carichi del punto di massimo
       if (campata && campata.i > 0 && campata.i < sez.length - 1) {
-        const Mc = (k) => campata.gG * pg[k][3] + coeff.Q * campata.su.reduce((s, c) => s + casi[c][nome][k][3], 0);
+        const { v, su } = campata, Mc = (k) => v.gG * pg[k][3] + v.gG2 * (pg2?.[k][3] ?? 0) + su.reduce((s, c) => s + kQ[v.c][c] * casi[c][nome][k][3], 0);
         const [a, b, c] = [Mc(campata.i - 1), Mc(campata.i), Mc(campata.i + 1)], d2 = a - 2 * b + c, h = pg[campata.i][0] - pg[campata.i - 1][0];
         if (d2 < 0) {
           const u = (a - c) / (2 * d2), M = b - (c - a) ** 2 / (8 * d2);   // u in passi, fra −1/2 e 1/2 se b è il punto più alto
-          if (Math.abs(u) <= 1 && M > o.Mpos) { o.Mpos = M; o.x.Mpos = pg[campata.i][0] + u * h; o.da.Mpos = fonte(o.x.Mpos, campata.gG, campata.su); }
+          if (Math.abs(u) <= 1 && M > o.Mpos) { o.Mpos = M; o.x.Mpos = pg[campata.i][0] + u * h; o.da.Mpos = fonte(o.x.Mpos, v, su); }
         }
       }
-      // sforzo normale: per ogni γG, compressione al piede e trazione in testa di questo telaio, da sommare fra i telai
-      const c = colonne.get(nome) ?? { id: nome, telai: [], per: coeff.G.map(() => ({ C: 0, T: 0, Cm: 0 })) };
-      coeff.G.forEach((gG, k) => {
-        const piede = sez[0], testa = sez.at(-1);
-        c.per[k].C += -estremo(piede, 1, -1, gG); c.per[k].T += estremo(testa, 1, 1, gG); c.per[k].Cm += -estremo(piede, 1, 1, gG);
-        c.per[k].suCm = [...(c.per[k].suCm ?? []), ...piede[1].su];
-        c.per[k].suC = [...(c.per[k].suC ?? []), ...piede[1].giu]; c.per[k].suT = [...(c.per[k].suT ?? []), ...testa[1].su];
+      // sforzo normale: per ogni variante, compressione al piede e trazione in testa di questo telaio, da sommare fra i telai
+      const c = colonne.get(nome) ?? { id: nome, telai: [], per: varianti.map(() => ({ C: 0, T: 0, Cm: 0 })) };
+      varianti.forEach((v, k) => {
+        const piede = sez[0], testa = sez.at(-1), P = piede[1][v.c], T = testa[1][v.c];
+        c.per[k].C += -estremo(piede, 1, -1, v); c.per[k].T += estremo(testa, 1, 1, v); c.per[k].Cm += -estremo(piede, 1, 1, v);
+        c.per[k].suCm = [...(c.per[k].suCm ?? []), ...P.su];
+        c.per[k].suC = [...(c.per[k].suC ?? []), ...P.giu]; c.per[k].suT = [...(c.per[k].suT ?? []), ...T.su];
       });
       c.telai.push(telaio); colonne.set(nome, c);
     }
   }
   for (const c of colonne.values()) {
     const o = out[c.id], w = pesi[c.id] ?? { piede: 0, testa: 0 }, n = c.telai.length;
-    coeff.G.forEach((gG, k) => {
-      const NEd = c.per[k].C - (n - 1) * gG * w.piede, Nt = c.per[k].T + (n - 1) * gG * w.testa;
-      const da = (su) => `${c.telai.join(" + ")}: γG = ${virgola(gG)}, variabili ${su.length ? "su " + su.map((k) => k.slice(2)).join(", ") : "assenti"}`;
+    varianti.forEach((v, k) => {
+      const { gG } = v, NEd = c.per[k].C - (n - 1) * gG * w.piede, Nt = c.per[k].T + (n - 1) * gG * w.testa;
+      const da = (su) => `${c.telai.join(" + ")}: ${testo(v, su)}`;
       if (NEd > o.NEd + 1e-12) { o.NEd = NEd; o.da.NEd = da(c.per[k].suC); }
       if (Nt > o.Nt + 1e-12) { o.Nt = Nt; o.da.Nt = da(c.per[k].suT); }
       const Nmin = c.per[k].Cm - (n - 1) * gG * w.piede;   // compressione minima al piede (negativa = trazione)
@@ -467,28 +539,28 @@ export function pesiPilastri(p) {
   return out;
 }
 
-/** Carico verticale totale [kN] del modello con i coefficienti dati: (γG g + γQ q) per la lunghezza di ogni asta. */
-export function caricoTotale(p, coeff = p.combinazione) {
+/** Carico verticale totale [kN] del modello con i coefficienti dati: (γG g + γG2 g2 + γQ q) per la lunghezza di ogni asta (q: tutti i variabili). */
+export function caricoTotale(p, coeff = { G2: coefficientiG2(p)?.[0], ...p.combinazione }) {
   const m = modelloCalcolo(p);
-  return m.aste.reduce((s, a) => { const A = m.nodi[a.i - 1], B = m.nodi[a.j - 1]; return s + ((coeff.G ?? 0) * a.g + (coeff.Q ?? 0) * (a.q ?? 0)) * Math.hypot(B.x - A.x, B.y - A.y, B.z - A.z); }, 0);
+  return m.aste.reduce((s, a) => s + ((coeff.G ?? 0) * a.g + (coeff.G2 ?? 0) * a.g2 + (coeff.Q ?? 0) * a.q) * lunghezza(m, a), 0);
 }
 /**
  * Controllo di equilibrio globale, caso per caso: la somma degli sforzi normali al piede dei pilastri che toccano la fondazione
- * deve uguagliare il carico verticale totale, sia per i permanenti G sia per la somma di tutti i variabili Q.
+ * deve uguagliare il carico verticale totale, per i permanenti G, per i non strutturali G2 e per la somma di tutti i variabili Q.
  * Vale perché i telai piani si scambiano solo forze verticali nei pilastri.
  */
 export function controlloPiedi(p, esiti) {
   const m = modelloCalcolo(p), pesi = pesiPilastri(p);
   const base = m.aste.filter((a) => a.tipo === "pilastro" && m.nodi[a.i - 1].vincolo === "incastro").map((a) => a.elemento);
-  const somma = { G: 0, Q: 0 }, quanti = {};
+  const somma = { G: 0, G2: 0, Q: 0 }, quanti = {};
   for (const { valori } of esiti) for (const [caso, aste] of Object.entries(valori.casi)) for (const id of base) {
     if (!aste[id]) continue;
-    somma[caso === "G" ? "G" : "Q"] -= aste[id][0][1];
+    somma[caso === "G" || caso === "G2" ? caso : "Q"] -= aste[id][0][1];
     if (caso === "G") quanti[id] = (quanti[id] ?? 0) + 1;
   }
   for (const id of base) somma.G -= ((quanti[id] ?? 1) - 1) * (pesi[id]?.piede ?? 0);   // peso proprio contato in ogni telaio
-  const totale = { G: caricoTotale(p, { G: 1, Q: 0 }), Q: caricoTotale(p, { G: 0, Q: 1 }) };
-  const ok = ["G", "Q"].every((k) => Math.abs(somma[k] - totale[k]) <= 1e-6 * Math.max(1, totale[k]));
+  const totale = { G: caricoTotale(p, { G: 1 }), G2: caricoTotale(p, { G2: 1 }), Q: caricoTotale(p, { Q: 1 }) };
+  const ok = ["G", "G2", "Q"].every((k) => Math.abs(somma[k] - totale[k]) <= 1e-6 * Math.max(1, totale[k]));
   return { somma, totale, ok };
 }
 
