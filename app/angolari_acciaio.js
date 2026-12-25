@@ -3,9 +3,10 @@
 // Instabilità: curva «b» per le sezioni a L (Tab. 4.2.VIII), attorno all'asse debole v. Angolari tesi collegati su una sola ala:
 // Bernuzzi, «Progetto e verifica delle strutture in acciaio», formule (5.5a)-(5.5c) e Tab. 5.2 a pag. 143 (dalla UNI EN 1993-1-8),
 // perché le NTC non trattano il caso; lati disuguali: UNI EN 1993-1-8 §3.10.3 (bulloni) e §4.13(3) (saldature).
-// Flessione: verifica elastica sugli assi principali; svergolamento con la formula generale di Bernuzzi (8.12)-(8.13) e Iw = 0.
+// Flessione: verifica elastica sugli assi principali, in classe 4 con la sezione efficace (Bernuzzi, Tab. 12.4b); svergolamento con la formula generale di Bernuzzi (8.12)-(8.13) e Iw = 0.
 // Unità: mm, mm², N/mm²; forze in kN. Funzioni pure, provate in strumenti/prova_angolari.ts.
 import { acciaioCarpenteria, chi, ALFA_CURVE, GAMMA, E, G } from "./verifiche_acciaio.js";
+import { parteSporgente } from "./classe4.js";
 import { CATALOGO_ANGOLARI } from "./profili_angolari.js";
 
 const NTC = "NTC 2018";
@@ -104,6 +105,47 @@ export function assiPrincipali(p) {
   curvo(t, t, 1, r1, 1); if (r2 > 0) { curvo(b, t, -1, r2, -1); curvo(t, h, -1, r2, -1); }
   const zj = S.v - 0.5 * K / q.Iu, max = (k) => Math.max(...vertici.map((w) => Math.abs(w[k])));
   return { ...q, du, dv, vertici, S, It, zj, Wu: q.Iu / max("v"), Wv: q.Iv / max("u"), i02: (q.Iu + q.Iv) / q.A + S.u ** 2 + S.v ** 2 };
+}
+/** Tratto [da, a] di un'ala lunga l: rettangolo pieno e, dove la punta è arrotondata (raggio r2), strisce con lo spessore che c'è davvero. */
+function tratti(da, a, l, t, r2, n = 200) {
+  const m = Math.min(a, Math.max(da, l - r2)), out = [[da, m, t]], h = (a - m) / n;
+  if (h > 0) for (let i = 0; i < n; i++) { const w = r2 - (l - m - (i + 0.5) * h); out.push([m + i * h, m + (i + 1) * h, t - (r2 - Math.sqrt(Math.max(0, r2 * r2 - w * w)))]); }
+  return out;
+}
+/** Proprietà dell'angolare tolte le parti inattive: lh e lb = [da, a] sulle ali h e b, dallo spigolo esterno. Assi y e z baricentrici. */
+export function angolareRidotto(p, lh, lb) {
+  const q = proprietaL(p), s = { A: q.A, Sx: q.A * q.ez, Sy: q.A * q.ey, Ixx: q.Iy + q.A * q.ez ** 2, Iyy: q.Iz + q.A * q.ey ** 2, Ixy: q.Iyz + q.A * q.ey * q.ez };
+  const { t, r2 = 0 } = p, via = [...tratti(...lh, p.h, t, r2).map(([i, j, w]) => rett(0, w, i, j)), ...tratti(...lb, p.b, t, r2).map(([i, j, w]) => rett(i, j, 0, w))];
+  for (const x of via) for (const k in s) s[k] -= x[k];
+  const ey = s.Sy / s.A, ez = s.Sx / s.A;
+  return { A: s.A, ey, ez, Iy: s.Ixx - s.A * ez * ez, Iz: s.Iyy - s.A * ey * ey, Iyz: s.Ixy - s.A * ey * ez };
+}
+/**
+ * Sezione efficace di un angolare inflesso di classe 4 per My e Mz (compressione positiva: My = ∫σ z, Mz = ∫σ y). Ogni ala con c/t > 14ε è una parte
+ * con un bordo libero, c = ala − t − r1; ψ dalle tensioni nella sezione ridotta, ripetendo finché le parti inattive non cambiano (Bernuzzi, pagg. 309-314).
+ * La tensione si calcola nei vertici della sezione lorda, anche dove la punta è inattiva: a favore di sicurezza.
+ */
+export function efficaceFlessa(p, eps, My, Mz) {
+  const { h, b, t } = p, c0 = t + p.r1, snella = (l) => (l - c0) / t > 14 * eps + 1e-9;
+  let lh = [h, h], lb = [b, b], q, ah = null, ab = null, giri = 0;
+  const sigma = (Y, Z) => ((My * q.Iz - Mz * q.Iyz) * (Z - q.ez) + (Mz * q.Iy - My * q.Iyz) * (Y - q.ey)) / (q.Iy * q.Iz - q.Iyz ** 2);
+  for (; giri < 200; giri++) {
+    q = angolareRidotto(p, lh, lb);
+    ah = snella(h) ? parteSporgente({ c: h - c0, t, eps, sa: sigma(t / 2, c0), sb: sigma(t / 2, h) }) : null;
+    ab = snella(b) ? parteSporgente({ c: b - c0, t, eps, sa: sigma(c0, t / 2), sb: sigma(b, t / 2) }) : null;
+    const nh = ah ? [c0 + ah.da, c0 + ah.a] : [h, h], nb = ab ? [c0 + ab.da, c0 + ab.a] : [b, b];
+    const d = Math.max(...[0, 1].flatMap((i) => [Math.abs(nh[i] - lh[i]), Math.abs(nb[i] - lb[i])]));
+    if (d < 1e-7) break;
+    lh = nh; lb = nb;
+  }
+  if (giri === 200) throw new Error(`${p.nome}: la sezione efficace non converge.`);
+  const max = Math.max(...[[0, 0], [b, 0], [b, t], [t, t], [t, h], [0, h]].map(([y, z]) => Math.abs(sigma(y, z))));
+  return { ...q, sigma: max, ah, ab, persaH: lh[1] - lh[0], persaB: lb[1] - lb[0], giri };
+}
+/** Modulo efficace attorno all'asse principale u o v (assi della sezione lorda): il minore fra i due versi del momento. */
+export function moduloEfficaceAngolare(p, eps, asse) {
+  const w = assiPrincipali(p), d = asse === "u" ? w.dv : w.du;
+  return Math.min(...[1, -1].map((g) => 1 / efficaceFlessa(p, eps, g * d[1], g * d[0]).sigma));
 }
 /**
  * Carico critico flesso-torsionale [N] di un angolare lungo L [mm]: la radice minore di
@@ -221,36 +263,51 @@ export function astaAngolare({ profilo: nome, acciaio: acc = "S275", NEd = 0, ME
     passi.push(passo("Taglio, verifica elastica", `flusso di taglio nelle due ali per V = ${f(V, 1)} kN nel piano dell'ala h: τmax = ${f(tau, 1)} N/mm² ≤ fyk/(√3 γM0) = ${f(taud, 1)} → ${f(tau / taud, 3)}`, `${NTC} [4.2.26]`));
     avvisi.push("Taglio dell'angolare: si assume il carico nel centro di taglio (allo spigolo, sulle linee medie delle ali); se passa altrove nasce una torsione, non verificata.");
   }
-  if (M || mz) {
-    const w = assiPrincipali(p), rad = [p.h, p.b].map((c) => (c - p.t - p.r1) / p.t), lim = 14 * a.eps, ok = Math.max(...rad) <= lim + 1e-9 && (NEd <= 0 || cl.classe === 3);
-    passi.push(passo("Classe in flessione", `ali come piattabande esterne, c/t = (h − t − r1)/t = ${f(rad[0])} e ${f(rad[1])}, limite di classe 3 in compressione uniforme 14ε = ${f(lim)}`, `${NTC} Tab. 4.2.IV, 4.2.V`));
-    if (!ok) throw new Error(`${p.nome} in ${acc} è di classe 4 con flessione${NEd > 0 ? " e compressione" : ""}: serve la sezione efficace, non disponibile.`);
+  // In classe 4 anche la sola compressione dà flessione: le punte inattive spostano il baricentro e nasce N eN (Bernuzzi, pagg. 312-313).
+  const Aef = NEd > 0 && cl.classe === 4 ? areaEfficaceAngolare(p, a.eps) : null, ef = Aef && Aef.ali.some((x) => x.rho < 1) ? Aef : null;
+  if (M || mz || ef) {
+    const w = assiPrincipali(p), rad = [p.h, p.b].map((c) => (c - p.t - p.r1) / p.t), lim = 14 * a.eps, snella = Math.max(...rad) > lim + 1e-9, ridotta = snella || !!ef;
+    passi.push(passo("Classe in flessione", `ali come piattabande esterne, c/t = (h − t − r1)/t = ${f(rad[0])} e ${f(rad[1])}, limite di classe 3 in compressione uniforme 14ε = ${f(lim)}${snella ? " → classe 4" : ""}`, `${NTC} Tab. 4.2.IV, 4.2.V`));
     // Componenti sugli assi principali: My = ∫σ z, Mz = ∫σ y. Il segno relativo di My e Mz non è noto: si prende il caso peggiore.
-    const comp = [1, -1].map((g) => ({ Mu: g * mz * w.dv[0] + M * w.dv[1], Mv: g * mz * w.du[0] + M * w.du[1] }));
-    const sig = (c) => Math.max(...w.vertici.map((q) => Math.abs(c.Mu * q.v / w.Iu + c.Mv * q.u / w.Iv))) * 1e6;
-    const c = sig(comp[1]) > sig(comp[0]) ? comp[1] : comp[0], sm = sig(c), sn = N * 1000 / p.A, fr = ftau * fd, u = fr > 0 ? (sn + sm) / fr : Infinity;
+    // Nella classe 4 conta anche il verso del momento (quale lembo è compresso): si provano tutti i versi.
+    // Presso-flessione di classe 4: Aeff dalla sola compressione, Weff dalla sola flessione, e il momento N eN per lo spostamento del baricentro.
+    const W = snella ? "Weff," : "Wel,";
+    let ecc = { My: 0, Mz: 0 }, Wu = w.Wu, Wv = w.Wv, efficace = null;
+    if (ef) {
+      const q = angolareRidotto(p, [ef.ali[0].rho * p.h, p.h], [ef.ali[1].rho * p.b, p.b]);
+      ecc = { My: N * (w.ez - q.ez) / 1000, Mz: N * (w.ey - q.ey) / 1000 };
+      passi.push(passo("Spostamento del baricentro", `togliendo le punte inattive in compressione il baricentro si sposta di ${f(w.ez - q.ez, 2)} mm lungo l'ala h e ${f(w.ey - q.ey, 2)} mm lungo l'ala b; N eN = ${f(ecc.My, 3)} e ${f(ecc.Mz, 3)} kNm${M || mz ? ", sommati a My e Mz" : ": l'angolare solo compresso è anche inflesso"}`, "Bernuzzi, pagg. 312-313"));
+    }
+    if (snella) { Wu = moduloEfficaceAngolare(p, a.eps, "u"); Wv = moduloEfficaceAngolare(p, a.eps, "v"); }
+    const versi = ridotta ? [[1, 1], [1, -1], [-1, 1], [-1, -1]] : [[1, 1], [1, -1]];
+    const comp = versi.map(([g, k]) => { const My = g * M + ecc.My, Mzz = k * mz + ecc.Mz; return { My, Mz: Mzz, Mu: Mzz * w.dv[0] + My * w.dv[1], Mv: Mzz * w.du[0] + My * w.du[1] }; });
+    const lorda = (c) => Math.max(...w.vertici.map((q) => Math.abs(c.Mu * q.v / w.Iu + c.Mv * q.u / w.Iv))) * 1e6;
+    let sm = 0;
+    for (const c of comp) { const e = snella ? efficaceFlessa(p, a.eps, c.My * 1e6, c.Mz * 1e6) : null, x = e ? e.sigma : lorda(c); if (x > sm) { sm = x; efficace = e; } }
+    const sn = N * 1000 / (ef ? ef.Aeff : p.A), fr = ftau * fd, u = fr > 0 ? (sn + sm) / fr : Infinity;
     const Mu = Math.max(...comp.map((x) => Math.abs(x.Mu))), Mv = Math.max(...comp.map((x) => Math.abs(x.Mv)));
-    flessione = { Mu, Mv, sigma: sn + sm, sigmaM: sm, sfruttamento: u, proprieta: w };
+    flessione = { Mu, Mv, sigma: sn + sm, sigmaM: sm, sfruttamento: u, proprieta: w, classe: snella ? 4 : 3, efficace, Wu, Wv, ecc };
     sfr = Math.max(sfr, u);
     passi.push(
-      passo("Assi principali", `Iu = ${f(w.Iu / 1e4, 1)}·10⁴, Iv = ${f(w.Iv / 1e4, 1)}·10⁴ mm⁴, tan α = ${f(w.tana, 3)}: il momento nel piano dell'ala si scompone in Mu = ${f(Mu, 3)} kNm e Mv = ${f(Mv, 3)} kNm`, "geometria, raccordi compresi"),
-      passo("Flessione, verifica elastica", `σ = ${N ? "N/A + " : ""}Mu v/Iu + Mv u/Iv nel vertice più sollecitato = ${f(sn + sm, 1)} N/mm² rispetto a ${ftau < 1 ? "fyk/γM0 √(1 − (τ/τRd)²) = " : "fyk/γM0 = "}${f(fr, 1)} N/mm² → ${f(u, 3)}`, `${NTC} §4.2.3.2, [4.2.4]`));
-    avvisi.push("Flessione dell'angolare: libero di spostarsi di lato (flessione deviata sugli assi principali). Se un impalcato lo trattiene, le tensioni sono minori.");
+      passo("Assi principali", `Iu = ${f(w.Iu / 1e4, 1)}·10⁴, Iv = ${f(w.Iv / 1e4, 1)}·10⁴ mm⁴, tan α = ${f(w.tana, 3)}: il momento${M || mz ? " nel piano dell'ala" : " N eN"} si scompone in Mu = ${f(Mu, 3)} kNm e Mv = ${f(Mv, 3)} kNm`, "geometria, raccordi compresi"),
+      ...(efficace ? [passo("Sezione efficace in flessione (classe 4)", [["h", efficace.ah, efficace.persaH], ["b", efficace.ab, efficace.persaB]].filter((x) => x[1]).map(([n, x, l]) => x.k === null ? `ala ${n}: tutta tesa` : `ala ${n}: compressione massima ${x.punta ? "alla punta" : "alla radice"}, ψ = ${f(x.psi, 3)}, kσ = ${f(x.k, 3)}, λp = (c/t)/(28,4 ε √kσ) = ${f(x.lp, 3)} → ρ = ${f(x.rho, 3)}, ${f(l, 1)} mm inattivi`).join("; ") + `; Aeff = ${f(efficace.A, 0)} mm², Iy,eff = ${f(efficace.Iy / 1e4, 1)}·10⁴, Iz,eff = ${f(efficace.Iz / 1e4, 1)}·10⁴ mm⁴; Weff,u = ${f(Wu / 1e3, 1)}·10³ (lordo ${f(w.Wu / 1e3, 1)}), Weff,v = ${f(Wv / 1e3, 1)}·10³ mm³ (lordo ${f(w.Wv / 1e3, 1)})`, `${NTC} §4.2.3.1, [4.2.14]; Bernuzzi, (12.21), (12.24), Tab. 12.4b`)] : []),
+      passo("Flessione, verifica elastica", `σ = ${N ? (ef ? "N/Aeff + " : "N/A + ") : ""}${snella ? "tensione da My e Mz nella sezione efficace" : "Mu v/Iu + Mv u/Iv"}, nel vertice più sollecitato = ${f(sn + sm, 1)} N/mm² rispetto a ${ftau < 1 ? "fyk/γM0 √(1 − (τ/τRd)²) = " : "fyk/γM0 = "}${f(fr, 1)} N/mm² → ${f(u, 3)}`, `${NTC} §4.2.3.2, [4.2.4]`));
+    if (M || mz) avvisi.push("Flessione dell'angolare: libero di spostarsi di lato (flessione deviata sugli assi principali). Se un impalcato lo trattiene, le tensioni sono minori.");
     if (Llt > 0) {
-      const k = criticoFlessioneAngolare(p, Llt * 1000), lam = Math.sqrt(w.Wu * fy / k.Mcr), cc = chi(lam, ALFA_CURVE.d), x = lam <= 0.2 ? 1 : cc.chi, Mb = x * w.Wu * fy / g1 / 1e6, Mvr = w.Wv * fy / g1 / 1e6;
+      const k = criticoFlessioneAngolare(p, Llt * 1000), lam = Math.sqrt(Wu * fy / k.Mcr), cc = chi(lam, ALFA_CURVE.d), x = lam <= 0.2 ? 1 : cc.chi, Mb = x * Wu * fy / g1 / 1e6, Mvr = Wv * fy / g1 / 1e6;
       svergolamento = { Mcr: k.Mcr / 1e6, zj: k.zj, lam, chi: x, Mb, sfruttamento: Mu / Mb + Mv / Mvr };
       sfr = Math.max(sfr, svergolamento.sfruttamento);
       passi.push(
         passo("Momento critico attorno a u", `Mcr = Ncr,v [√(zj² + G It/Ncr,v) − |zj|] = ${f(k.Mcr / 1e6, 1)} kNm (L = ${f(Llt)} m, Iw = 0, |zj| = ${f(k.zj, 1)} mm col segno sfavorevole)`, "Bernuzzi, (8.12)-(8.13) con C1 = C3 = 1, zg = 0"),
-        passo("Svergolamento", `λLT = √(Wel,u fyk/Mcr) = ${f(lam, 3)}; curva d → χLT = ${f(x, 4)}; Mu/(χLT Wel,u fyk/γM1) + Mv/(Wel,v fyk/γM1) = ${f(Mu / Mb, 3)} + ${f(Mv / Mvr, 3)} = ${f(svergolamento.sfruttamento, 3)}`, `${NTC} [4.2.48]-[4.2.51], Tab. 4.2.IX(b)`));
-    } else avvisi.push("Svergolamento dell'angolare non verificato: scrivi in L0 la distanza fra i ritegni.");
+        passo("Svergolamento", `λLT = √(${W}u fyk/Mcr) = ${f(lam, 3)}; curva d → χLT = ${f(x, 4)}; Mu/(χLT ${W}u fyk/γM1) + Mv/(${W}v fyk/γM1) = ${f(Mu / Mb, 3)} + ${f(Mv / Mvr, 3)} = ${f(svergolamento.sfruttamento, 3)}`, `${NTC} [4.2.48]-[4.2.51], Tab. 4.2.IX(b)`));
+    } else if (M || mz) avvisi.push("Svergolamento dell'angolare non verificato: scrivi in L0 la distanza fra i ritegni.");
     if (instabilita) {
       const au = 1 - N / instabilita.Nu, av = 1 - N / instabilita.modi[0].Ncr;
       if (au <= 0 || av <= 0) throw new Error(`NEd = ${f(N, 1)} kN supera il carico critico dell'angolare.`);
-      const t1 = N / instabilita.Nb, t2 = Mu * 1e6 / ((svergolamento?.chi ?? 1) * w.Wu * au * fy / g1), t3 = Mv * 1e6 / (w.Wv * av * fy / g1);
+      const t1 = N / instabilita.Nb, t2 = Mu * 1e6 / ((svergolamento?.chi ?? 1) * Wu * au * fy / g1), t3 = Mv * 1e6 / (Wv * av * fy / g1);
       pressoInflessione = { t1, t2, t3, sfruttamento: t1 + t2 + t3 };
       sfr = Math.max(sfr, t1 + t2 + t3);
-      passi.push(passo("Verifica di stabilità a presso-flessione", `NEd/Nb,Rd + Mu/(χLT Wel,u (1 − NEd/Ncr,u) fyk/γM1) + Mv/(Wel,v (1 − NEd/Ncr,v) fyk/γM1) = ${f(t1, 3)} + ${f(t2, 3)} + ${f(t3, 3)} = ${f(t1 + t2 + t3, 3)} (sugli assi principali, Meq = Mmax)`, "Bernuzzi, (9.41); NTC 2018 §4.2.4.1.3.3"));
+      passi.push(passo("Verifica di stabilità a presso-flessione", `NEd/Nb,Rd + Mu/(χLT ${W}u (1 − NEd/Ncr,u) fyk/γM1) + Mv/(${W}v (1 − NEd/Ncr,v) fyk/γM1) = ${f(t1, 3)} + ${f(t2, 3)} + ${f(t3, 3)} = ${f(t1 + t2 + t3, 3)} (sugli assi principali, Meq = Mmax)`, "Bernuzzi, (9.41); NTC 2018 §4.2.4.1.3.3"));
     }
   }
   return { nome: p.nome, profilo: p, sezione: { classe: cl.classe, sfruttamento: sfr, passi }, instabilita, trazione, flessione, svergolamento, pressoInflessione, sfruttamento: sfr, passi, avvisi };

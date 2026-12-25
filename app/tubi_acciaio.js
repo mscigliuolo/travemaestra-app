@@ -79,8 +79,8 @@ export function astaTubo({ profilo: nome, acciaio: acc = "S275", NEd = 0, MEd = 
       passi.push(passo("Taglio ridotto dalla torsione", `Vc,Rd,red = [1 − τt/(fyk/(√3 γM0))] Vc,Rd = ${f(Vred, 1)} kN`, `${NTC} [4.2.25]`));
       uso.push(tauT / taud);
     }
-    uso.push(V / Vred);
-    passi.push(passo("Verifica a taglio", `VEd / Vc,Rd${T ? ",red" : ""} = ${f(V, 1)} / ${f(Vred, 1)} = ${f(V / Vred, 3)}`, `${NTC} [4.2.17]`));
+    uso.push(V ? V / Vred : 0);
+    passi.push(passo("Verifica a taglio", `VEd / Vc,Rd${T ? ",red" : ""} = ${f(V, 1)} / ${f(Vred, 1)} = ${f(V ? V / Vred : 0, 3)}`, `${NTC} [4.2.17]`));
   }
   if (M) {
     let MRd, regola, fonte;

@@ -283,4 +283,9 @@ ok(curvaLaminatoI(PROFILI["IPE 270"], "y") === "a" && curvaLaminatoI(PROFILI["IP
   const mf = resistenzaSezione("IPE 330", "S355", { NEd: 1000, MEd: 5 });
   ok(mf.classe === 4 && Math.abs(mf.sfruttamento - (1e6 / r.Aeff + 5e6 / p330.Wely) * 1.05 / 355) < 1e-3, "IPE 330 S355 presso-inflesso di classe 4: " + mf.sfruttamento);
 }
+// Sforzo normale oltre Npl,Rd con Mz: prima l'indice biassiale era NaN. IPE 80 S235: A = 764 mm², Npl = 764 × 235/1,05 = 171 kN; 200 kN → n = 1,17
+{
+  const r = astaAcciaio({ profilo: "IPE 80", acciaio: "S235", NEd: -200, MEd: 1, Mz: 0.5 });
+  ok(r.biassiale!.n > 1.16 && r.biassiale!.n < 1.18 && r.sfruttamento > r.biassiale!.n, "n oltre 1 con Mz: " + r.sfruttamento);
+}
 console.log("verifiche: tutto a posto");

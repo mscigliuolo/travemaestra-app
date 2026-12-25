@@ -1,5 +1,6 @@
 // Prove degli angolari (app/angolari_acciaio.js, archivio app/profili_angolari.js). Valori attesi da conti a mano o da fonti citate.
-import { proprietaL, nomeAngolare, angolare, classificaAngolare, betaAngolare, astaAngolare, assiPrincipali, criticoAngolare, tauAngolare, criticoFlessioneAngolare } from "../app/angolari_acciaio.js";
+import { proprietaL, nomeAngolare, angolare, classificaAngolare, betaAngolare, astaAngolare, assiPrincipali, criticoAngolare, tauAngolare, criticoFlessioneAngolare, areaEfficaceAngolare, efficaceFlessa, moduloEfficaceAngolare } from "../app/angolari_acciaio.js";
+import { parteSporgente } from "../app/classe4.js";
 import { CATALOGO_ANGOLARI } from "../app/profili_angolari.js";
 import { datiProfilo } from "../app/progetto.js";
 
@@ -84,7 +85,8 @@ ok(rel(astaAngolare({ profilo: "L 50x5", NEd: -50, bulloni: 1, d0: 13, e2: 25 })
 }
 // Classe 4: L 100x6 S275, λp = 16,667/(28,4 × 0,92442 × √0,43) = 0,96812; ρ = (0,96812 − 0,188)/0,96812² = 0,83235;
 // Aeff = 1180 − 2 × 0,16765 × 600 = 978,8 mm²; Nc,Rd = 978,8 × 275/1,05 = 256,36 kN.
-ok(rel(astaAngolare({ profilo: "L 100x6", NEd: 100 }).sfruttamento, 100 / 256.36, 2e-4), "classe 4");
+// Lo sfruttamento è maggiore di N/Nc,Rd perché si aggiunge N eN (vedi la parte 8).
+{ const e = areaEfficaceAngolare(angolare("L 100x6"), Math.sqrt(235 / 275)), r = astaAngolare({ profilo: "L 100x6", NEd: 100 }); ok(rel(e.Aeff * 275 / 1050, 256.36, 2e-4) && r.sfruttamento > 100 / 256.36, "classe 4"); }
 // Lati disuguali compresso: L 150x100x10 S275, L0 = 1,5 m, A = 2420 mm², Iv = 114·10⁴ mm⁴ (catalogo).
 // Classe: h/t = 15 > 15ε = 13,87 → classe 4. Ala lunga λp = 15/(28,4 × 0,92442 × √0,43) = 0,87131, ρ = (0,87131 − 0,188)/0,87131² = 0,90006;
 // ala corta λp = 0,58087 ≤ 0,748 → ρ = 1. Aeff = 2420 − 0,09994 × 1500 = 2270,1 mm².
@@ -168,5 +170,92 @@ for (const nome of ["L 100x10", "L 150x100x10"]) { const q = tauAngolare(angolar
   const atteso = 50 / i.Nb + r.flessione!.Mu / (r.svergolamento!.chi * w.Wu * (1 - 50 / i.Nu) * fd) + r.flessione!.Mv / (w.Wv * (1 - 50 / i.modi[0].Ncr) * fd);
   ok(rel(r.pressoInflessione!.sfruttamento, atteso, 1e-9) && r.sfruttamento >= atteso - 1e-12, "presso-flessione");
 }
-{ let m = ""; try { astaAngolare({ profilo: "L 200x16", acciaio: "S355", MEd: 5, NEd: 10 }); } catch (e) { m = (e as Error).message; } ok(m.includes("classe 4"), "classe 4 inflessa"); }
+
+// 8) Classe 4 inflessa e presso-inflessa, Bernuzzi Tab. 12.4b e pagg. 309-314.
+// Tabella: kσ nei punti stampati (compressione massima alla punta: 0,43 · 0,57 · 0,85; alla radice: 0,43 · 1,7 · 23,8).
+const kp = (sa: number, sb: number) => parteSporgente({ c: 100, t: 5, eps: 1, sa, sb }).k!;
+ok(rel(kp(1, 1), 0.43, 1e-9) && rel(kp(0, 1), 0.57, 1e-9) && rel(kp(-1, 1), 0.85, 1e-9) && rel(kp(1, 0.999999), 0.43, 4e-3) && rel(kp(1, 0), 1.7, 1e-9) && rel(kp(1, -0.9999), 23.8, 1e-3), "kσ della Tab. 12.4b");
+{ const x = parteSporgente({ c: 100, t: 5, eps: 1, sa: -1, sb: -2 }); ok(x.rho === 1 && x.da === x.a, "parte tutta tesa: niente di inattivo"); }
+// A mano, L 200x100x10 S355 (ε = 0,81362, r1 = 15): c = 200 − 10 − 15 = 175 mm, c/t = 17,5 > 14ε = 11,39. Con ψ = −0,49595 a fine iterazione:
+// kσ = 0,57 + 0,10415 + 0,01722 = 0,69137; λp = 17,5/(28,4 × 0,81362 × 0,83148) = 0,91085; ρ = 0,72285/0,82964 = 0,8713;
+// bc = 175/1,49595 = 116,98 mm; inattivi (1 − 0,87128) × 116,98 = 15,06 mm alla punta.
+{
+  const r = astaAngolare({ profilo: "L 200x100x10", acciaio: "S355", MEd: 10 }), e = r.flessione!.efficace!;
+  ok(r.flessione!.classe === 4 && rel(e.ah.psi, -0.49595, 1e-4) && rel(e.ah.lp, 0.91085, 1e-4) && rel(e.ah.rho, 0.8713, 1e-4) && rel(e.persaH, 15.06, 1e-3) && e.ab === null, "conto a mano della parte inattiva");
+}
+// Algoritmo indipendente: celle da 0,25 mm (raccordo e punte compresi), inerzie sommate, ψ e parti inattive rifatti da zero, partendo dalla sezione lorda.
+function aCelle(nome: string, eps: number, My: number, Mz: number) {
+  const { h, b, t, r1, r2 } = angolare(nome), d = 0.25, celle: number[][] = [];
+  for (let i = 0; i < b / d; i++) for (let j = 0; j < h / d; j++) {
+    const x = (i + 0.5) * d, y = (j + 0.5) * d; let m = x < t || y < t;
+    if (!m && x < t + r1 && y < t + r1 && (x - t - r1) ** 2 + (y - t - r1) ** 2 > r1 * r1) m = true;
+    if (m && ((x > b - r2 && y > t - r2 && (x - b + r2) ** 2 + (y - t + r2) ** 2 > r2 * r2) || (y > h - r2 && x > t - r2 && (y - h + r2) ** 2 + (x - t + r2) ** 2 > r2 * r2))) m = false;
+    if (m) celle.push([x, y]);
+  }
+  const c0 = t + r1; let via = [[h, h], [b, b]], sig = (_y: number, _z: number) => 0, ris = [0, 0, 0];
+  for (let giro = 0; giro < 40; giro++) {
+    let A = 0, Sy = 0, Sz = 0, yy = 0, zz = 0, yz = 0;
+    for (const [y, z] of celle) { if ((y < t && z > via[0][0] && z < via[0][1]) || (z < t && y > via[1][0] && y < via[1][1])) continue; A++; Sy += y; Sz += z; yy += y * y; zz += z * z; yz += y * z; }
+    const gy = Sy / A, gz = Sz / A, a = d * d, Iyy = (zz - A * gz * gz) * a, Izz = (yy - A * gy * gy) * a, Iyz = (yz - A * gy * gz) * a, D = Iyy * Izz - Iyz * Iyz;
+    const ky = (My * Izz - Mz * Iyz) / D, kz = (Mz * Iyy - My * Iyz) / D; sig = (y, z) => ky * (z - gz) + kz * (y - gy);
+    // equilibrio della sezione ridotta: risultante nulla e momenti My, Mz
+    ris = [0, 0, 0]; for (const [y, z] of celle) { if ((y < t && z > via[0][0] && z < via[0][1]) || (z < t && y > via[1][0] && y < via[1][1])) continue; const q = sig(y, z) * a; ris[0] += q; ris[1] += q * (z - gz); ris[2] += q * (y - gy); }
+    via = [[h, (l: number) => sig(t / 2, l)], [b, (l: number) => sig(l, t / 2)]].map(([l, g]: any) => {
+      const c = l - c0, s0 = g(c0), s1 = g(l); if (c / t <= 14 * eps || Math.max(s0, s1) <= 0) return [l, l];
+      const su = s1 >= s0, psi = su ? s0 / s1 : s1 / s0, k = su ? 0.57 - 0.21 * psi + 0.07 * psi ** 2 : psi >= 0 ? 0.578 / (psi + 0.34) : psi > -1 ? 1.7 - 5 * psi + 17.1 * psi ** 2 : 23.8;
+      const lp = c / t / 28.4 / eps / Math.sqrt(k), rho = lp > 0.748 ? (lp - 0.188) / lp ** 2 : 1, bc = psi < 0 ? c / (1 - psi) : c;
+      return su ? [l - (1 - rho) * bc, l] : [c0 + rho * bc, c0 + bc];
+    });
+  }
+  return { max: Math.max(...[[0, 0], [b, 0], [b, t], [t, t], [t, h], [0, h]].map(([y, z]) => Math.abs(sig(y, z)))), via, ris };
+}
+for (const [nome, acc, fy] of [["L 200x12", "S355", 355], ["L 250x90x12", "S355", 355], ["L 200x100x10", "S275", 275]] as [string, string, number][]) for (const [My, Mz] of [[1, 0], [-1, 0], [0.7, 0.7], [-0.7, -0.7]]) {
+  const eps = Math.sqrt(235 / fy), g = aCelle(nome, eps, My * 1e6, Mz * 1e6), e = efficaceFlessa(angolare(nome), eps, My * 1e6, Mz * 1e6), dove = `${nome} ${acc} ${My} ${Mz}: `;
+  ok(rel(e.sigma, g.max, 0.01), dove + `σ ${e.sigma} celle ${g.max}`);
+  ok(Math.abs(e.persaH - (g.via[0][1] - g.via[0][0])) < 0.6 && Math.abs(e.persaB - (g.via[1][1] - g.via[1][0])) < 0.6, dove + `inattivi ${e.persaH} ${e.persaB} celle ${g.via}`);
+  ok(Math.abs(g.ris[0]) < 1 && Math.abs(g.ris[1] - My * 1e6) < 10 && Math.abs(g.ris[2] - Mz * 1e6) < 10, dove + "equilibrio " + g.ris);
+}
+// Senza parti inattive si ritrova la sezione lorda; con ε enorme nessuna ala è snella. Weff ≤ Wel, e uguale per le ali non snelle.
+for (const nome of ["L 200x12", "L 200x100x10"]) {
+  const p = angolare(nome), w = assiPrincipali(p), eps = Math.sqrt(235 / 355);
+  ok(rel(moduloEfficaceAngolare(p, 10, "u"), w.Wu, 1e-9) && rel(moduloEfficaceAngolare(p, 10, "v"), w.Wv, 1e-9), "sezione lorda " + nome);
+  ok(moduloEfficaceAngolare(p, eps, "u") < w.Wu && moduloEfficaceAngolare(p, eps, "v") <= w.Wv * (1 + 1e-9), "Weff ≤ Wel " + nome);
+}
+// Presso-flessione di classe 4: L 200x16 S355, ali non snelle in flessione ma classe 4 in compressione. λp = 12,5/(28,4 × 0,81362 × √0,43) = 0,82497,
+// ρ = 0,63697/0,68058 = 0,93593: inattivi 12,81 mm per punta, cioè 205,1 mm² per ala. L'angolo della punta arrotondata (r2 = 9) già non c'è:
+// (1 − π/4) r2² = 17,4 mm², col baricentro a 0,2234 r2 = 2,0 mm dai due lati. Il baricentro (e = 55,2 mm) va verso lo spigolo di
+// [205,1 × (193,59 + 8 − 2 e) − 17,4 × (198,0 + 14,0 − 2 e)]/(A − 2 × 187,7) = 2,92 mm; con NEd = 100 kN nasce N eN = 0,292 kNm nei due piani,
+// e σ = N/Aeff + σ(M + N eN), con Aeff = A − 2 × 205,1 come in compressione semplice (a favore di sicurezza).
+{
+  const nome = "L 200x16", p = angolare(nome), q = proprietaL(p), r = astaAngolare({ profilo: nome, acciaio: "S355", NEd: 100, MEd: 5 }), x = r.flessione!;
+  const persa = (1 - 0.63697 / 0.68058) * 200 * 16, ang = (1 - Math.PI / 4) * p.r2 ** 2, g2 = 0.2234 * p.r2;
+  const eN = (persa * (200 - persa / 32 + 8 - 2 * q.ey) - ang * (200 - g2 + 16 - g2 - 2 * q.ey)) / (q.A - 2 * (persa - ang));
+  ok(rel(eN, 2.92, 2e-3), `eN a mano ${eN}`);
+  ok(x.classe === 3 && x.efficace === null && rel(x.ecc.My, 0.1 * eN, 2e-3) && rel(x.ecc.Mz, x.ecc.My, 1e-5), `N eN: ${x.ecc.My} a mano ${0.1 * eN}`);
+  const D = q.Iy * q.Iz - q.Iyz ** 2, V = [[0, 0], [200, 0], [200, 16], [16, 16], [16, 200], [0, 200]];
+  const s = Math.max(...[1, -1].flatMap((g) => V.map(([y, z]) => { const My = g * 5 + 0.1 * eN, Mz = 0.1 * eN; return Math.abs((My * q.Iz - Mz * q.Iyz) * (z - q.ez) + (Mz * q.Iy - My * q.Iyz) * (y - q.ey)) * 1e6 / D; })));
+  ok(rel(x.sigma, 1e5 / (p.A - 2 * persa) + s, 1e-3), `presso-flessione ${x.sigma} a mano ${1e5 / (p.A - 2 * persa) + s}`);
+}
+// Solo compressione in classe 4: resta N eN. L 200x16 S355, NEd = 100 kN: eN = 2,917 mm nei due piani, quindi attorno a v Mv = √2 × 100 × 2,917/1000
+// = 0,4125 kNm e Mu = 0. Iv = 960,0·10⁴ mm⁴; il punto più lontano da v è lo spigolo, a √2 × 55,2 = 78,07 mm: σM = 0,4125·10⁶ × 78,07/960,0·10⁴ = 3,35;
+// σN = 100 000/(6180 − 410,1) = 17,33; σ = 20,68 N/mm² → 20,68/338,1 = 0,0612.
+{
+  const c = { profilo: "L 200x16", acciaio: "S355", NEd: 100 }, r = astaAngolare(c), x = r.flessione!;
+  ok(Math.abs(x.Mu) < 1e-4 && rel(x.Mv, 0.4125, 2e-3) && rel(x.sigma, 20.68, 2e-3) && rel(r.sfruttamento, 0.0612, 2e-3), `sola compressione: ${x.Mu} ${x.Mv} ${x.sigma} ${r.sfruttamento}`);
+  for (const nome of ["L 200x16", "L 200x12", "L 150x100x10", "L 250x90x12"]) {   // nessun salto fra MEd = 0 e MEd piccolissimo
+    const a = astaAngolare({ ...c, profilo: nome, L0: 1.5 }), b = astaAngolare({ ...c, profilo: nome, L0: 1.5, MEd: 1e-7 });
+    ok(rel(a.sfruttamento, b.sfruttamento, 1e-5) && a.pressoInflessione!.sfruttamento > a.instabilita!.sfruttamento, "continuità " + nome);
+  }
+  // niente N eN: classe 3; classe 4 per il solo (b + h)/2t, con ρ = 1 (L 100x9 S275: 11,1 > 10,63 ma λp = 0,645); trazione
+  for (const q of [{ profilo: "L 100x10", NEd: 100 }, { profilo: "L 100x9", NEd: 100 }, { profilo: "L 100x6", NEd: -100 }]) ok(astaAngolare(q).flessione === null, "niente N eN: " + q.profilo);
+  ok(astaAngolare({ profilo: "L 100x9", NEd: 100 }).sezione.classe === 4, "L 100x9 di classe 4");
+  ok(!astaAngolare(c).avvisi.some((v: string) => v.startsWith("Svergolamento") || v.startsWith("Flessione")), "avvisi della flessione solo con un momento scritto");
+}
+// Stabilità con ali snelle: i termini usano Aeff (in Nb,Rd) e Weff,u, Weff,v.
+{
+  const r = astaAngolare({ profilo: "L 200x12", acciaio: "S355", NEd: 80, MEd: 5, L0: 2, Llt: 2 }), i = r.instabilita!, x = r.flessione!, fd = 355 / 1.05 / 1e6;
+  const atteso = 80 / i.Nb + x.Mu / (r.svergolamento!.chi * x.Wu * (1 - 80 / i.Nu) * fd) + x.Mv / (x.Wv * (1 - 80 / i.modi[0].Ncr) * fd);
+  ok(x.classe === 4 && x.Wu < x.proprieta.Wu && rel(r.pressoInflessione!.sfruttamento, atteso, 1e-9), "stabilità di classe 4");
+  ok(rel(r.svergolamento!.lam, Math.sqrt(x.Wu * 355 / (r.svergolamento!.Mcr * 1e6)), 1e-9), "λLT con Weff,u");
+}
 console.log("angolari: tutto a posto");

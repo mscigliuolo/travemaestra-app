@@ -15,6 +15,7 @@ import { astaAngolare, nomeAngolare } from "./angolari_acciaio.js";
 import { astaUPN, nomeUPN } from "./upn_acciaio.js";
 import { SCHEMI_TORSIONE } from "./torsione_mista.js";
 import { astaRettangolare, nomeRettangolare } from "./tubi_rettangolari.js";
+import { nomeSaldato } from "./saldati.js";
 import { creaVista3D, COLORI } from "./lavoro3d.js";
 
 const $ = (id) => document.getElementById(id);
@@ -206,10 +207,12 @@ function sezione(t, base) {
   if (profilo) return { materiale: "acciaio", profilo };
   const tb = nomeRettangolare(t) ?? nomeTubo(t);
   if (tb) return { materiale: "acciaio", profilo: tb.nome };
+  const sa = nomeSaldato(t);
+  if (sa) return { materiale: "acciaio", profilo: sa.nome };
   const an = nomeAngolare(t);
   if (an) return { materiale: "acciaio", profilo: an.nome };
   const [x, y] = t.toLowerCase().split(/[x×*]/).map(numero);
-  if (!(x > 0 && y > 0)) throw new Error(`Sezione come 30x50 in cm, o un profilo come IPE 300, HE 240 B, UPN 200, CHS 168,3x8, RHS 200x100x8, SHS 100x5, L 100x10 o L 150x100x10.`);
+  if (!(x > 0 && y > 0)) throw new Error(`Sezione come 30x50 in cm, o un profilo come IPE 300, HE 240 B, UPN 200, CHS 168,3x8, RHS 200x100x8, SHS 100x5, L 100x10, L 150x100x10 o un saldato IS 600x250x8x15 (h, b, tw, tf in mm).`);
   return { ...base, profilo: undefined, materiale: base.materiale === "acciaio" ? "ca" : base.materiale ?? "ca", b: x, h: y };
 }
 function scrivi(testo) {
@@ -437,7 +440,7 @@ function verificaElemento(p, e, valido) {
   }
   if (mat === "acciaio") {
     const nome = e.profilo ?? "IPE 270";
-    if (!PROFILI_VERIFICA[nome] && !nomeUPN(nome) && !nomeTubo(nome) && !nomeRettangolare(nome) && !nomeAngolare(nome)) throw new Error(`${nome}: geometria del profilo non ancora in archivio per le verifiche.`);
+    if (!PROFILI_VERIFICA[nome] && !nomeUPN(nome) && !nomeTubo(nome) && !nomeRettangolare(nome) && !nomeAngolare(nome) && !nomeSaldato(nome)) throw new Error(`${nome}: geometria del profilo non ancora in archivio per le verifiche.`);
     const L0 = s.L0 ?? (trave ? 0 : P.piano(p, e.piano).quota - (P.pianoSotto(p, e.piano)?.quota ?? 0));
     const MEd = Math.max(0, ...s.MEd.map((m) => Math.abs(m.M)));
     const Llt = trave && s.L0 ? s.L0 : 0;
@@ -446,8 +449,8 @@ function verificaElemento(p, e, valido) {
       const avvFreccia = trave ? ["Freccia della trave con angolare non verificata: con la flessione deviata lo spostamento non sta nel piano del carico."] : [];
       if (s.mano.Tt && s.mano.schemaT) avvFreccia.push("Vincoli per la torsione non usati: negli angolari le ali si incontrano nel centro di taglio, l'ingobbamento è trascurabile (Iw = 0).");
       return {
-        riassunto: `${ra.nome} ${CARPENTERIA()}${s.NEd > 0 ? `, classe ${ra.sezione.classe === 3 ? "1-3" : 4} in compressione` : s.NEd < 0 ? ", trazione" : ""}`, sfruttamento: ra.sfruttamento, fonte: s.fonte,
-        dettaglio: `NEd ${fmt(s.NEd)} kN${ra.trazione ? ` → Nt,Rd ${fmt(ra.trazione.Nt)} kN` : ""}${ra.instabilita ? ` → Nb,Rd ${fmt(ra.instabilita.Nb)} kN (L0 = ${fmt(L0)} m, modo ${ra.instabilita.modo})` : ""}${ra.flessione ? `, MEd ${fmt(MEd)} kNm → σ ${fmt(ra.flessione.sigma, 1)} N/mm²` : ""}${ra.svergolamento ? `, Mb,Rd ${fmt(ra.svergolamento.Mb)} kNm (L = ${fmt(Llt)} m)` : ""}${ra.pressoInflessione ? `, presso-flessione ${fmt(ra.pressoInflessione.sfruttamento, 3)}` : ""}`,
+        riassunto: `${ra.nome} ${CARPENTERIA()}${s.NEd > 0 ? `, classe ${ra.sezione.classe === 3 ? "1-3" : 4} in compressione` : s.NEd < 0 ? ", trazione" : ""}${ra.flessione?.classe === 4 && (MEd || s.mano.Mz) ? ", classe 4 in flessione" : ""}`, sfruttamento: ra.sfruttamento, fonte: s.fonte,
+        dettaglio: `NEd ${fmt(s.NEd)} kN${ra.trazione ? ` → Nt,Rd ${fmt(ra.trazione.Nt)} kN` : ""}${ra.instabilita ? ` → Nb,Rd ${fmt(ra.instabilita.Nb)} kN (L0 = ${fmt(L0)} m, modo ${ra.instabilita.modo})` : ""}${ra.flessione ? `, ${MEd || s.mano.Mz ? `MEd ${fmt(MEd)} kNm` : "momento N·eN"} → σ ${fmt(ra.flessione.sigma, 1)} N/mm²` : ""}${ra.svergolamento ? `, Mb,Rd ${fmt(ra.svergolamento.Mb)} kNm (L = ${fmt(Llt)} m)` : ""}${ra.pressoInflessione ? `, presso-flessione ${fmt(ra.pressoInflessione.sfruttamento, 3)}` : ""}`,
         gruppi: [["Asta con angolare", ra.passi]],
         avvisi: [...ra.avvisi, ...avvisiCalc, ...avvFreccia],
       };
@@ -470,7 +473,7 @@ function verificaElemento(p, e, valido) {
   }
   return null;
 }
-const classeSfr = (u) => u > 1 ? "sfr-ko" : u > 0.8 ? "sfr-medio" : "sfr-ok";
+const classeSfr = (u) => !(u <= 1) ? "sfr-ko" : u > 0.8 ? "sfr-medio" : "sfr-ok";
 function passiHtml(v) {
   return v.gruppi.map(([t, ps]) => `<h3>${esc(t)}</h3><ol class="passi">${ps.map((q) => `<li><strong>${esc(q.cosa)}</strong>: ${esc(q.formula)}${q.fonte ? ` <span class="fonte">${esc(q.fonte)}</span>` : ""}</li>`).join("")}</ol>`).join("")
     + (v.avvisi.length ? `<ul class="avvisi">${v.avvisi.map((a) => `<li>${esc(a)}</li>`).join("")}</ul>` : "");

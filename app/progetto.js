@@ -10,6 +10,7 @@ import { nomeAngolare } from "./angolari_acciaio.js";
 import { CATALOGO_ANGOLARI } from "./profili_angolari.js";
 import { CATALOGO_UPN } from "./profili_upn.js";
 import { nomeRettangolare, proprietaRettangolare } from "./tubi_rettangolari.js";
+import { nomeSaldato, proprietaSaldato } from "./saldati.js";
 
 const TOLL = 1e-6;
 const arrot = (v) => Math.round(v * 1e6) / 1e6;
@@ -31,12 +32,14 @@ export const PROFILI_ACCIAIO = {
   "HE 200 B": { A: 78.1, I: 5696, h: 200, b: 200 },
   ...Object.fromEntries(Object.entries(CATALOGO_UPN).map(([k, p]) => [k, { A: p.cat.A, I: p.cat.Iy, h: p.h, b: p.b }])),
 };
-const ELENCO = "ci sono IPE 80-600, HE 100-1000 A, B, M, UPN 50-400, gli angolari come L 100x10 e i tubi scritti come CHS 168,3x8, RHS 200x100x8, SHS 100x5 (CFRHS e CFSHS se formati a freddo)";
+const ELENCO = "ci sono IPE 80-600, HE 100-1000 A, B, M, UPN 50-400, gli angolari come L 100x10, i saldati a I come IS 600x250x8x15 (h, b, tw, tf in mm) e i tubi scritti come CHS 168,3x8, RHS 200x100x8, SHS 100x5 (CFRHS e CFSHS se formati a freddo)";
 /** Dati di un profilo per il modello: dall'archivio (anche gli angolari, con I attorno all'asse parallelo all'ala), oppure un tubo scritto come «CHS 168,3x8» o «RHS 200x100x8». */
 export function datiProfilo(nome) {
   if (PROFILI_ACCIAIO[nome]) return PROFILI_ACCIAIO[nome];
   const an = nomeAngolare(nome), L = an && CATALOGO_ANGOLARI[an.nome];
   if (L) return { A: L.cat.A, I: L.cat.Iy, h: L.h, b: L.b, angolare: true };
+  const sa = nomeSaldato(nome);
+  if (sa) { const q = proprietaSaldato(sa); return { A: Math.round(q.A) / 100, I: Math.round(q.Iy / 100) / 100, h: sa.h, b: sa.b }; }
   const re = nomeRettangolare(nome);
   if (re) { const q = proprietaRettangolare(re); return { A: Math.round(q.A) / 100, I: Math.round(q.Iy / 100) / 100, h: re.h, b: re.b, tubo: true }; }
   const tb = nomeTubo(nome);

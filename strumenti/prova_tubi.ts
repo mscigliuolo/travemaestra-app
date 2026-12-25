@@ -79,4 +79,6 @@ ok(rel(astaTubo({ profilo: "CHS 168,3x8", MEd: 30, Mz: 40 }).sfruttamento, 50 / 
 }
 // Nel modello: A = 40,29 cm², I = 1297,27 cm⁴ (dai valori sopra), h = b = D.
 { const q = datiProfilo("CHS 168,3x8"); ok(q && q.A === 40.29 && q.I === 1297.27 && q.h === 168.3 && q.tubo, "dati del tubo nel modello"); ok(datiProfilo("IPE 999") === null, "profilo sconosciuto"); }
+// Torsione oltre il limite senza taglio: l'indice resta un numero, e non è verificato
+{ const u = astaTubo({ profilo: "CHS 60,3x4", acciaio: "S235", Tt: 50 }).sfruttamento; ok(Number.isFinite(u) && u > 1, "torsione oltre il limite: " + u); }
 console.log("tubi: tutto a posto");
