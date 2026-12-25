@@ -4,6 +4,7 @@
 import { calcestruzzo } from "./materiali.js";
 import { CLASSI_LEGNO } from "./legno.js";
 import { combinazioniEsercizio } from "./esercizio_ca.js";
+import { CATALOGO_PROFILI } from "./profili_catalogo.js";
 
 const TOLL = 1e-6;
 const arrot = (v) => Math.round(v * 1e6) / 1e6;
@@ -15,9 +16,10 @@ export const MATERIALI = { ca: "Calcestruzzo armato", acciaio: "Acciaio", legno:
 export const DISCIPLINE = { ca: "Calcestruzzo", acciaio: "Acciaio", legno: "Legno", misto: "Misto" };
 /**
  * Profili in acciaio disponibili nel motore: A [cm²], I [cm⁴] attorno all'asse forte, h e b [mm].
- * A e I come in motore/travemaestra/profili.py; h e b sono le misure nominali di catalogo. L'archivio completo è l'attività PR.1.
+ * I primi quattro come in motore/travemaestra/profili.py; gli altri IPE e HE dall'archivio app/profili_catalogo.js.
  */
 export const PROFILI_ACCIAIO = {
+  ...Object.fromEntries(Object.entries(CATALOGO_PROFILI).map(([k, p]) => [k, { A: p.cat.A, I: p.cat.Iy, h: p.h, b: p.b }])),
   "IPE 220": { A: 33.37, I: 2772, h: 220, b: 110 },
   "IPE 270": { A: 45.94, I: 5790, h: 270, b: 135 },
   "IPE 330": { A: 62.61, I: 11770, h: 330, b: 160 },
@@ -29,7 +31,7 @@ export const E_ACCIAIO = 210000;   // N/mm², NTC 2018 §11.3.4.1
 export function sezioneElemento(p, e) {
   const materiale = e.materiale ?? "ca";
   if (materiale === "acciaio") {
-    const nome = e.profilo ?? "IPE 270", s = PROFILI_ACCIAIO[nome] ?? errore(`Profilo ${nome} non in archivio. Disponibili: ${Object.keys(PROFILI_ACCIAIO).join(", ")}.`);
+    const nome = e.profilo ?? "IPE 270", s = PROFILI_ACCIAIO[nome] ?? errore(`Profilo ${nome} non in archivio: ci sono IPE 80-600 e HE 100-1000 A, B, M.`);
     const A = s.A * 1e-4;
     return { nome, materiale, A, I: s.I * 1e-8, E: E_ACCIAIO * 1e3, peso: PESI.acciaio * A, b: s.b / 10, h: s.h / 10, contoPeso: `78,5 × ${s.A} cm² = ${arrot(PESI.acciaio * A)} kN/m` };
   }
@@ -45,7 +47,7 @@ export function sezioneElemento(p, e) {
 }
 const opzioniMateriale = ({ materiale = "ca", profilo, classe } = {}) => {
   if (!MATERIALI[materiale]) errore(`Materiale ${materiale} sconosciuto: ca, acciaio o legno.`);
-  if (materiale === "acciaio" && profilo && !PROFILI_ACCIAIO[profilo]) errore(`Profilo ${profilo} non in archivio. Disponibili: ${Object.keys(PROFILI_ACCIAIO).join(", ")}.`);
+  if (materiale === "acciaio" && profilo && !PROFILI_ACCIAIO[profilo]) errore(`Profilo ${profilo} non in archivio: ci sono IPE 80-600 e HE 100-1000 A, B, M.`);
   return { materiale, ...(materiale === "acciaio" ? { profilo: profilo ?? "IPE 270" } : {}), ...(materiale === "legno" && classe ? { classe } : {}) };
 };
 

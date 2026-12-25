@@ -200,7 +200,7 @@ function sezione(t, base) {
   const profilo = Object.keys(P.PROFILI_ACCIAIO).find((k) => k.replace(/\s/g, "").toLowerCase() === t.replace(/\s/g, "").toLowerCase());
   if (profilo) return { materiale: "acciaio", profilo };
   const [x, y] = t.toLowerCase().split(/[x×*]/).map(numero);
-  if (!(x > 0 && y > 0)) throw new Error(`Sezione come 30x50 in cm, o un profilo: ${Object.keys(P.PROFILI_ACCIAIO).join(", ")}.`);
+  if (!(x > 0 && y > 0)) throw new Error(`Sezione come 30x50 in cm, o un profilo come IPE 300 o HE 240 B.`);
   return { ...base, profilo: undefined, materiale: base.materiale === "acciaio" ? "ca" : base.materiale ?? "ca", b: x, h: y };
 }
 function scrivi(testo) {

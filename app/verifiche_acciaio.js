@@ -2,6 +2,7 @@
 // Classificazione §4.2.3.1 (Tab. 4.2.III, 4.2.IV, 4.2.V), resistenze §4.2.4.1.2, aste compresse §4.2.4.1.3.1 (Tab. 4.2.VIII).
 // Le tabelle sono state lette sulle pagine del D.M. 17/01/2018 (Suppl. ord. G.U. n. 42 del 20/02/2018, pp. 94, 95, 97, 102).
 // Unità: mm, mm², N/mm²; momenti in kNm, forze in kN. Funzioni pure, provate in strumenti/prova_verifiche.ts.
+import { CATALOGO_PROFILI } from "./profili_catalogo.js";
 
 const NTC = "NTC 2018";
 const f = (v, d = 2) => Number(v).toLocaleString("it-IT", { maximumFractionDigits: d });
@@ -64,8 +65,10 @@ export function proprietaI({ h, b, tw, tf, r }) {
  * Profili laminati: geometria [mm] e valori di catalogo [cm², cm⁴, cm³, cm] per il confronto.
  * Fonte: ArcelorMittal, «Sales programme – Sections and merchant bars», tabelle IPE e HE (dimensioni secondo EN 10365);
  * ogni valore di catalogo è ricontrollato con la geometria in strumenti/prova_verifiche.ts.
+ * Gli altri IPE e HE vengono da app/profili_catalogo.js; questi quattro tengono i valori con più cifre.
  */
 export const PROFILI = {
+  ...CATALOGO_PROFILI,
   "IPE 220": { tipo: "I", h: 220, b: 110, tw: 5.9, tf: 9.2, r: 12, cat: { A: 33.37, Iy: 2772, Iz: 204.9, Wely: 252.0, Wply: 285.4, Welz: 37.25, Wplz: 58.11, Avz: 15.88, iy: 9.11, iz: 2.48 } },
   "IPE 270": { tipo: "I", h: 270, b: 135, tw: 6.6, tf: 10.2, r: 15, cat: { A: 45.94, Iy: 5790, Iz: 419.9, Wely: 428.9, Wply: 484.0, Welz: 62.20, Wplz: 96.95, Avz: 22.14, iy: 11.23, iz: 3.02 } },
   "IPE 330": { tipo: "I", h: 330, b: 160, tw: 7.5, tf: 11.5, r: 18, cat: { A: 62.61, Iy: 11770, Iz: 788.1, Wely: 713.1, Wply: 804.3, Welz: 98.52, Wplz: 153.7, Avz: 30.81, iy: 13.71, iz: 3.55 } },
@@ -73,7 +76,7 @@ export const PROFILI = {
 };
 export function profilo(nome) {
   const p = PROFILI[nome];
-  if (!p) throw new Error(`Profilo ${nome} non in archivio: ${Object.keys(PROFILI).join(", ")}.`);
+  if (!p) throw new Error(`Profilo ${nome} non in archivio: ci sono IPE 80-600 e HE 100-1000 A, B, M.`);
   return { nome, ...p, ...proprietaI(p) };
 }
 
@@ -398,3 +401,4 @@ export function astaAcciaio({ profilo: nome, acciaio: acc = "S275", NEd = 0, MEd
   if (pf) avvisi.push(`Compressione con flessione: stabilità col metodo A della Circolare 617/2009 (§4.2.4.1.3.3), Meq = Mmax a favore di sicurezza${Llt ? "" : ", torsione considerata impedita (χLT = 1)"}.`);
   return { sezione: sez, instabilita: inst, svergolamento: lt, pressoInflessione: pf, sfruttamento: Math.max(sez.sfruttamento, inst?.sfruttamento ?? 0, lt?.sfruttamento ?? 0, pf?.sfruttamento ?? 0, tr?.sfruttamento ?? 0, bi?.sfruttamento ?? 0, to?.sfruttamento ?? 0), biassiale: bi, torsione: to, passi: [...sez.passi, ...(bi ? bi.passi.filter((x) => !CLASSIFICA.has(x.cosa)) : []), ...(inst ? inst.passi.slice(4) : []), ...(lt?.passi ?? []), ...(pf?.passi ?? []), ...(tr?.passi ?? []), ...(to?.passi ?? [])], trazione: tr, avvisi };
 }
+
