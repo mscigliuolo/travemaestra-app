@@ -122,3 +122,8 @@ footer.stato a { color: var(--ui-tenue); }
 .sfr-ko { color: var(--ui-corallo); font-weight: 600; }
 .passi .fonte { color: var(--ui-tenue); font-size: 0.85em; white-space: nowrap; }
 ul.avvisi li { color: var(--ui-ambra); }
+
+.domini { display: flex; flex-wrap: wrap; gap: 1rem; }
+.domini figure { margin: 0; flex: 1 1 300px; max-width: 420px; }
+.domini figcaption { font-size: .85em; color: var(--ui-tenue); text-align: center; }
+svg.dominio { width: 100%; height: auto; }

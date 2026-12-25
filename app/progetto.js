@@ -315,7 +315,7 @@ export function calcoliTelai(p) {
   return telai(p).map((tl) => ({ telaio: tl.nome, script: scriptTelaio(p, tl, { inviluppo: true }) }));
 }
 /** Cambia quando cambia il modo di fare l'inviluppo: i risultati salvati prima diventano superati. */
-const VERSIONE_INVILUPPO = "inviluppo 4\n";
+const VERSIONE_INVILUPPO = "inviluppo 5\n";
 /** Firma dei calcoli (FNV-1a sugli script): se il modello o i carichi cambiano, cambia e i risultati salvati sono superati. */
 export function firmaCalcoli(p) {
   let h = 0x811c9dc5;
@@ -336,7 +336,7 @@ const virgola = (v) => String(v).replace(".", ",");
  * ogni campata porta il variabile solo dove peggiora l'effetto (è l'inviluppo di tutte le disposizioni a scacchiera).
  * Convenzioni del motore: N positivo a trazione, M positivo con fibre inferiori tese.
  * Travi: Mpos (campata, inferiori tese), Mneg_i e Mneg_j (superiori tese nella metà iniziale e finale), VEd.
- * Pilastri: stanno in due telai piani, che si scambiano solo forze verticali; lo sforzo normale è la somma dei telai con lo stesso γG,
+ * Pilastri (anche Nmin, la compressione minima al piede, che conta per la pressoflessione): stanno in due telai piani, che si scambiano solo forze verticali; lo sforzo normale è la somma dei telai con lo stesso γG,
  * togliendo i pesi propri contati più volte (pesi: id → { piede, testa } [kN], da pesiPilastri). Il piede è il primo punto (nodo i).
  * Momenti e tagli restano per telaio (piano di flessione). Restituisce valori positivi [kN, kNm] con, in «da», da dove vengono.
  */
@@ -384,10 +384,11 @@ export function inviluppo(esiti, { coeff, pesi = {} } = {}) {
         }
       }
       // sforzo normale: per ogni γG, compressione al piede e trazione in testa di questo telaio, da sommare fra i telai
-      const c = colonne.get(nome) ?? { id: nome, telai: [], per: coeff.G.map(() => ({ C: 0, T: 0 })) };
+      const c = colonne.get(nome) ?? { id: nome, telai: [], per: coeff.G.map(() => ({ C: 0, T: 0, Cm: 0 })) };
       coeff.G.forEach((gG, k) => {
         const piede = sez[0], testa = sez.at(-1);
-        c.per[k].C += -estremo(piede, 1, -1, gG); c.per[k].T += estremo(testa, 1, 1, gG);
+        c.per[k].C += -estremo(piede, 1, -1, gG); c.per[k].T += estremo(testa, 1, 1, gG); c.per[k].Cm += -estremo(piede, 1, 1, gG);
+        c.per[k].suCm = [...(c.per[k].suCm ?? []), ...piede[1].su];
         c.per[k].suC = [...(c.per[k].suC ?? []), ...piede[1].giu]; c.per[k].suT = [...(c.per[k].suT ?? []), ...testa[1].su];
       });
       c.telai.push(telaio); colonne.set(nome, c);
@@ -400,6 +401,8 @@ export function inviluppo(esiti, { coeff, pesi = {} } = {}) {
       const da = (su) => `${c.telai.join(" + ")}: γG = ${virgola(gG)}, variabili ${su.length ? "su " + su.map((k) => k.slice(2)).join(", ") : "assenti"}`;
       if (NEd > o.NEd + 1e-12) { o.NEd = NEd; o.da.NEd = da(c.per[k].suC); }
       if (Nt > o.Nt + 1e-12) { o.Nt = Nt; o.da.Nt = da(c.per[k].suT); }
+      const Nmin = c.per[k].Cm - (n - 1) * gG * w.piede;   // compressione minima al piede (negativa = trazione)
+      if (!(o.Nmin <= Nmin)) { o.Nmin = Nmin; o.da.Nmin = da(c.per[k].suCm); }
     });
   }
   return out;

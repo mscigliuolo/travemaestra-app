@@ -6,6 +6,7 @@ import { CLASSI_LEGNO } from "./legno.js";
 import { NORME, norma, confrontaCombinazioni } from "./normative.js";
 import { icona } from "./icone.js";
 import { traveCA } from "./verifiche_ca.js";
+import { pilastroCA, dominioMN, svgDominio } from "./verifiche_pilastri.js";
 import { astaAcciaio, ACCIAI_CARPENTERIA, PROFILI as PROFILI_VERIFICA } from "./verifiche_acciaio.js";
 import { creaVista3D, COLORI } from "./lavoro3d.js";
 
@@ -346,7 +347,43 @@ function sollecitazioni(p, e, valido = calcoloValido(p)) {
   };
 }
 /** Verifica di un elemento; null se mancano le sollecitazioni o se il materiale non ha ancora verifiche. */
+/** Momenti e tagli di un pilastro per direzione: i telai «y = …» sono in direzione x (flessione con altezza bx), gli altri in y. */
+function pianiPilastro(c) {
+  const out = { Mx: 0, My: 0, Vx: 0, Vy: 0, telaiX: [], telaiY: [] };
+  for (const [nome, v] of Object.entries(c?.piani ?? {})) {
+    const k = nome.startsWith("Telaio y") ? "x" : "y";
+    out["M" + k] = Math.max(out["M" + k], v.M); out["V" + k] = Math.max(out["V" + k], v.V); out["telai" + k.toUpperCase()].push(nome);
+  }
+  return out;
+}
+const CAMPI_PILASTRO = ["NEd", "Mx", "My", "Vx", "Vy", "L0"];
+const altezzaPiano = (p, e) => P.piano(p, e.piano).quota - (P.pianoSotto(p, e.piano)?.quota ?? 0);
+/** Pilastro in c.a.: barre, staffe e pressoflessione deviata con le sollecitazioni del calcolo o scritte a mano. */
+function verificaPilastroCA(p, e, valido) {
+  const a = e.soll ?? {}, c = valido ? e.sollCalc : null, mano = (k) => a[k] != null && a[k] !== "";
+  if (!c && !CAMPI_PILASTRO.slice(0, 5).some(mano)) return null;
+  const pp = pianiPilastro(c), val = (k, calc) => (mano(k) ? a[k] : calc);
+  const NEd = val("NEd", c?.NEd ?? 0), Nmin = mano("NEd") ? NEd : (c?.Nmin ?? NEd);
+  const sz = P.sezioneElemento(p, e), L0 = mano("L0") ? a.L0 : altezzaPiano(p, e);
+  const sol = { NEd, Nmin, Mx: val("Mx", pp.Mx), My: val("My", pp.My), Vx: val("Vx", pp.Vx), Vy: val("Vy", pp.Vy) };
+  const r = pilastroCA({ bx: sz.b * 10, by: sz.h * 10, ...sol, L0x: L0, cls: p.cls, acc: p.acciaio });
+  const avvisi = [...r.avvisi];
+  if (!mano("L0")) avvisi.push(`Lunghezza libera di inflessione presa uguale all'altezza di piano, ${fmt(L0)} m (β = 1): va scelta in base ai vincoli d'estremità (§4.1.2.3.9.2).`);
+  if (c) avvisi.push("Dal calcolo: N massimo e minimo con i momenti massimi dei due piani presi insieme, a favore di sicurezza. Ogni telaio piano porta i momenti del suo piano: x dai telai y = …, y dai telai x = ….");
+  return {
+    riassunto: `${r.barre.n} φ${r.barre.phi}; staffe φ${r.staffe.phi}/${r.staffe.s}`, sfruttamento: r.sfruttamento,
+    fonte: c && !CAMPI_PILASTRO.slice(0, 5).every(mano) ? `inviluppo del calcolo (${c.telai.join(", ")})` : "scritte a mano",
+    dettaglio: `NEd ${fmt(NEd)} kN (minimo ${fmt(Nmin)} kN), Mx ${fmt(sol.Mx)} kNm, My ${fmt(sol.My)} kNm, Vx ${fmt(sol.Vx)} kN, Vy ${fmt(sol.Vy)} kN, l0 = ${fmt(L0)} m → indice della pressoflessione deviata ${fmt(r.indice, 3)} (≤ 1)`,
+    gruppi: r.gruppi, avvisi,
+    html: () => {
+      const disegno = (asse, b, h) => svgDominio(dominioMN({ b, h, strati: r.strati[asse], cls: p.cls, acc: p.acciaio, punti: 48 }),
+        r.verifiche.map((x) => ({ N: x.N, M: x["M" + asse], dentro: x.indice <= 1 })));
+      return `<h3>Domini M-N con i punti di verifica</h3><div class="domini"><figure>${disegno("x", sz.h * 10, sz.b * 10)}<figcaption>Flessione nel piano x-z</figcaption></figure><figure>${disegno("y", sz.b * 10, sz.h * 10)}<figcaption>Flessione nel piano y-z</figcaption></figure></div><p class="nota">Ogni punto è una coppia (NEd, MEd) di verifica in una direzione; la pressoflessione deviata [4.1.19] somma le due direzioni, quindi un punto dentro il dominio non basta da solo.</p>`;
+    },
+  };
+}
 function verificaElemento(p, e, valido) {
+  if ((e.materiale ?? "ca") === "ca" && p.pilastri.includes(e)) return verificaPilastroCA(p, e, valido);
   const s = sollecitazioni(p, e, valido), mat = e.materiale ?? "ca", trave = p.travi.includes(e);
   if (!s) return null;
   const avvisiCalc = [];
@@ -442,23 +479,30 @@ function vistaElementi() {
     box.append(crea("label", { textContent: "Acciaio da carpenteria (Tab. 4.2.I) " }, sc));
   }
   if (!elementi.length) { box.append(crea("p", { textContent: ca ? "Nessuna trave in c.a.: disegnane una con la disciplina Calcestruzzo." : "Nessun elemento in acciaio: passa alla disciplina Acciaio e disegna travi o pilastri." })); return box; }
-  const campi = ca ? ["MEd", "VEd", "NEd"] : ["NEd", "MEd", "VEd", "L0"], unita = { MEd: "kNm", VEd: "kN", NEd: "kN", L0: "m" };
-  const suggerito = (e, c) => {
+  const unita = { MEd: "kNm", VEd: "kN", NEd: "kN", L0: "m", Mx: "kNm", My: "kNm", Vx: "kN", Vy: "kN" };
+  const suggerito = (e, c, pilastroCa) => {
     const x = valido ? e.sollCalc : null;
-    if (!x) return "";
+    if (!x) return c === "L0" && pilastroCa ? fmt(altezzaPiano(p, e)) : "";
+    if (pilastroCa) {
+      const pp = pianiPilastro(x);
+      if (c === "NEd") return `${fmt(x.NEd, 1)} / ${fmt(x.Nmin ?? x.NEd, 1)}`;
+      if (c in pp) return fmt(pp[c], 1);
+      return c === "L0" ? fmt(altezzaPiano(p, e)) : "";
+    }
     if (c === "MEd") return ca ? `−${fmt(x.Mneg_i, 1)} / +${fmt(x.Mpos, 1)} / −${fmt(x.Mneg_j, 1)}` : fmt(Math.max(x.Mpos, x.Mneg), 1);
     if (c === "VEd") return fmt(x.VEd, 1);
     if (c === "NEd") return fmt(x.NEd > 1e-9 ? x.NEd : -x.Nt, 1);
     return "";
   };
+  const tabella = (lista, campi, pilastroCa) => {
   const corpo = crea("tbody");
-  for (const e of elementi) {
+  for (const e of lista) {
     let v = null, err = "";
     try { v = verificaElemento(p, e, valido); } catch (x) { err = x.message; }
     const tr = crea("tr", { className: stato.sel === e.id ? "scelta" : "" });
     tr.append(crea("td", {}, crea("button", { type: "button", className: "collegamento", textContent: e.id, onclick: () => seleziona(e.id) })), crea("td", { textContent: P.sezioneElemento(p, e).nome }));
     for (const c of campi) {
-      const inp = crea("input", { type: "text", inputMode: "decimal", value: e.soll?.[c] ?? "", placeholder: suggerito(e, c), title: `${c} [${unita[c]}]: vuoto = valore del calcolo (in grigio)`, className: "numero-corto" });
+      const inp = crea("input", { type: "text", inputMode: "decimal", value: e.soll?.[c] ?? "", placeholder: suggerito(e, c, pilastroCa), title: `${c} [${unita[c]}]: vuoto = valore del calcolo (in grigio)`, className: "numero-corto" });
       inp.onchange = () => modifica((q) => { const x = elemento(q, e.id); const val = inp.value.trim() === "" ? undefined : numero(inp.value); if (val !== undefined && !Number.isFinite(val)) throw new Error(`${c}: scrivi un numero.`); x.soll = { ...(x.soll ?? {}), [c]: val }; });
       tr.append(crea("td", {}, inp));
     }
@@ -467,9 +511,16 @@ function vistaElementi() {
   }
   const t = crea("table", { className: "tabella-verifiche", innerHTML: `<thead><tr><th>Elemento</th><th>Sezione</th>${campi.map((c) => `<th>${c} [${unita[c]}]</th>`).join("")}<th>Esito</th><th>Sfruttamento</th></tr></thead>` });
   t.append(corpo); box.append(t);
-  box.append(crea("p", { className: "nota", textContent: "In grigio i valori del calcolo; per le travi: appoggio iniziale (−, fibre superiori tese) / campata (+, inferiori tese) / appoggio finale (−). Un valore scritto a mano sostituisce quello del calcolo." }));
-  const sel = elementi.find((e) => e.id === stato.sel);
-  if (sel) { try { const v = verificaElemento(p, sel, valido); if (v) box.append(crea("div", { innerHTML: `<h2>Passi di ${esc(sel.id)}</h2><p>Sollecitazioni: ${esc(v.fonte)}. ${esc(v.dettaglio)}</p>${passiHtml(v)}` })); } catch { /* errore già in tabella */ } }
+  };
+  if (ca) {
+    tabella(elementi, ["MEd", "VEd", "NEd"], false);
+    box.append(crea("p", { className: "nota", textContent: "In grigio i valori del calcolo; per le travi: appoggio iniziale (−, fibre superiori tese) / campata (+, inferiori tese) / appoggio finale (−). Un valore scritto a mano sostituisce quello del calcolo." }));
+    const pil = p.pilastri.filter((e) => (e.materiale ?? "ca") === "ca");
+    box.append(crea("div", { innerHTML: `<h2>Pilastri in c.a.</h2><p>Barre lungo il perimetro, staffe e pressoflessione deviata (NTC 2018 §4.1.2.3.4.2, [4.1.19]; armature [4.1.46], §4.1.6.1.2). Per NEd in grigio la compressione massima e la minima. Mx agisce nel piano x-z (altezza b della sezione), My nel piano y-z (altezza h). L0 vuoto = altezza di piano.</p>` }));
+    if (pil.length) tabella(pil, CAMPI_PILASTRO, true); else box.append(crea("p", { textContent: "Nessun pilastro in c.a." }));
+  } else tabella(elementi, ["NEd", "MEd", "VEd", "L0"], false);
+  const sel = [...elementi, ...(ca ? p.pilastri.filter((e) => (e.materiale ?? "ca") === "ca") : [])].find((e) => e.id === stato.sel);
+  if (sel) { try { const v = verificaElemento(p, sel, valido); if (v) box.append(crea("div", { innerHTML: `<h2>Passi di ${esc(sel.id)}</h2><p>Sollecitazioni: ${esc(v.fonte)}. ${esc(v.dettaglio)}</p>${v.html ? v.html() : ""}${passiHtml(v)}` })); } catch { /* errore già in tabella */ } }
   else box.append(crea("p", { className: "nota", textContent: "Seleziona un elemento (clic sul nome) per vederne i passi di calcolo, anche nella finestra Studio." }));
   return box;
 }

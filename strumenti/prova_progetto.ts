@@ -80,6 +80,9 @@ ok(circa(t.VEd, 84.5) && t.x.VEd === 5, "taglio " + t.VEd);
 // C1 in due telai. γG = 1,3: A 1,3·100 + 1,5·20 = 160 (T2 tira: scaricata); B 1,3·80 + 1,5·15 = 126,5; somma 286,5 − 1,3·10 = 273,5.
 // γG = 1,0: 130 + 102,5 − 10 = 222,5. In testa: 1,0·(−90) + 1,5·2 − 72 + 3 = −156 < 0: mai in trazione.
 ok(circa(inv.C1.NEd, 273.5) && inv.C1.da.NEd === "A + B: γG = 1,3, variabili su T1, T3" && inv.C1.Nt === 0, "N del pilastro " + JSON.stringify(inv.C1));
+// Compressione minima: γG = 1,0 e carico solo su T2 (che tira): A −(−100 + 1,5·2) = 97; B 80 → 177 − 1,0·10 = 167.
+// Con γG = 1,3: 130 − 3 + 104 − 13 = 218 > 167. Nmin = 167.
+ok(circa(inv.C1.Nmin, 167) && inv.C1.da.Nmin === "A + B: γG = 1, variabili su T2", "N minimo " + inv.C1.Nmin + " " + inv.C1.da.Nmin);
 ok(circa(inv.C1.piani.A.M, 6.5) && inv.C1.piani.B.M === 0 && inv.C1.telai.join() === "A,B", "momenti del pilastro per piano");
 // Pesi dei pilastri dell'edificio tipo, 30×30: piano terra h = 3,2 m → 25·0,09·3,2 = 7,2 kN; sopra h = 3 m → 6,75 kN.
 // Pilastro del piano terra: al piede 7,2 + 6,75 = 13,95, in testa 6,75. Pilastro di sopra: al piede 6,75, in testa 0.
