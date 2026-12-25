@@ -14,6 +14,16 @@ uguale(c.vincolo(dati, "m", { nodo: null, punto: p(3, 4) }, { tipo: "carrello" }
 errore(() => c.vincolo(dati, "m", { nodo: null, punto: p(9, 9) }, { tipo: "carrello" }), /nodo/);
 uguale(c.forza(dati, "m", { nodo: null, asta: dati.aste[1], x: 2.5 }, { fx: 0, fz: -20, m: 0, caso: "Neve" }), ['m.forza_su_asta("A2", 2.5, fz=-20, caso="Neve")']);
 errore(() => c.forza(dati, "m", { nodo: null, asta: dati.aste[1], x: 2 }, { fx: 0, fz: 0, m: 3 }), /nodo/);
+const a2 = { nodo: null, asta: dati.aste[1], x: 2 };
+uguale(c.carico(dati, "m", a2, { q: -10, q2: null, direzione: "z", caso: "Neve" }), ['m.carico_distribuito("A2", -10, caso="Neve")']);
+uguale(c.carico(dati, "m", a2, { q: -10, q2: -10, direzione: "asta" }), ['m.carico_distribuito("A2", -10, direzione="asta")']);
+uguale(c.carico(dati, "m", a2, { q: 0, q2: -12, direzione: "x" }), ['m.carico_trapezio("A2", 0, -12, direzione="x")']);
+uguale(c.carico(dati, "m", a2, { q: -12, q2: 0, direzione: "z" }), ['m.carico_trapezio("A2", -12, 0)']);
+errore(() => c.carico(dati, "m", a2, { q: 0, q2: null, direzione: "z" }), /diverso da zero/);
+uguale(c.molla(dati, "m", { nodo: null, punto: p(3, 4) }, { kx: 0, kz: 1000, kr: 50 }), ['m.dividi_asta("A2", (3, 4))', "m.molla((3, 4), kz=1000, kr=50)"]);
+errore(() => c.molla(dati, "m", { nodo: dati.nodi[0] }, { kx: 0, kz: 0, kr: 0 }), /rigidezza/); errore(() => c.molla(dati, "m", { nodo: dati.nodi[0] }, { kz: -5 }), /negativa/);
+uguale(c.temperatura(dati, "m", a2, { uniforme: 25, farfalla: -10, caso: "T" }), ['m.temperatura("A2", uniforme=25, farfalla=-10, caso="T")']);
+errore(() => c.temperatura(dati, "m", a2, { uniforme: 0, farfalla: 0 }), /diverso da zero/);
 uguale(c.bersaglio(dati, p(2.93, 4.05), 50, 0.5), { nodo: null, asta: dati.aste[1], x: 3, punto: p(3, 4) });
 uguale(c.inserisci("m = Modello()\n\n# coeff\nr = m.calcola()\nprint(r)\n", "m", ["X"]), "m = Modello()\nX\n\n# coeff\nr = m.calcola()\nprint(r)\n");
 uguale(c.inserisci("m = Modello()\nr = m.calcola()\nm.asta()\n", "m", ["X"]), "m = Modello()\nr = m.calcola()\nm.asta()\nX\n");

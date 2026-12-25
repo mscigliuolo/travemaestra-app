@@ -12,16 +12,19 @@ MAX_NODI_PASSI = 12   # oltre, le matrici non si leggono più
 
 def descrivi_modello(m, combinazione):
     """Geometria, vincoli e carichi: si possono disegnare anche se la struttura non è calcolabile."""
-    carichi = dict(nodi=[], distribuiti=[], concentrati=[])
+    carichi = dict(nodi=[], distribuiti=[], concentrati=[], trapezi=[], termici=[])
     for caso, k in combinazione.items():
         c = m.casi[caso]
         carichi["nodi"] += [[n.n, k * fx, k * fz, k * mm] for n, fx, fz, mm in c.nodi]
         carichi["distribuiti"] += [[a.n, *_generale(a, k * p, k * q)] for a, p, q in c.distribuiti]
         carichi["concentrati"] += [[a.n, x, *_generale(a, k * p, k * q)] for a, x, p, q in c.concentrati]
+        carichi["trapezi"] += [[a.n, da, fine, *_generale(a, k * p1, k * q1), *_generale(a, k * p2, k * q2)]
+                               for a, da, fine, p1, p2, q1, q2 in c.trapezi]
+        carichi["termici"] += [[a.n, k * e, k * cu] for a, e, cu in c.termici]
     return dict(
         nome=m.nome, combinazione=combinazione, casi=list(m.casi), carichi=carichi, calcolato=False,
         avvisi=m.avvisi(combinazione), profili=list(PROFILI),
-        nodi=[dict(n=n.n, x=n.x, z=n.z, vincolo=n.vincolo) for n in m.nodi],
+        nodi=[dict(n=n.n, x=n.x, z=n.z, vincolo=n.vincolo, molla=list(n.molla) if any(n.molla) else None) for n in m.nodi],
         aste=[dict(nome=a.nome, i=a.i.n, j=a.j.n, sezione=a.sezione.nome, L=a.L,
                    cerniere=[a.cerniera_inizio, a.cerniera_fine]) for a in m.aste])
 
@@ -37,7 +40,7 @@ def descrivi(risultati):
             spostamento=max((dx * dx + dz * dz) ** 0.5 for *_, dx, dz in punti))
     dati.update(
         calcolato=True,
-        reazioni=[[n.n, *r.reazione((n.x, n.z))] for n in m.nodi if n.vincolo],
+        reazioni=[[n.n, *r.reazione((n.x, n.z))] for n in m.nodi if n.vincolo or any(n.molla)],
         equilibrio=r.errore_equilibrio,
         passi=r.passi() if len(m.nodi) <= MAX_NODI_PASSI else None)
     return dati

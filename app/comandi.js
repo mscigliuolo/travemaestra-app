@@ -31,8 +31,24 @@ export function vincolo(dati, v, b, o) {
 }
 export function carico(dati, v, b, o) {
   if (!b.asta) throw new Error("Clicca sull'asta che porta il carico.");
-  if (!o.q) throw new Error("Scrivi un valore diverso da zero.");
+  const q2 = o.q2 ?? o.q;                              // vuoto = uguale al valore iniziale
+  if (!o.q && !q2) throw new Error("Scrivi un valore diverso da zero.");
+  if (q2 !== o.q) return [`${v}.carico_trapezio(${T(b.asta.nome)}, ${n(o.q)}, ${n(q2)}${o.direzione === "z" ? "" : `, direzione=${T(o.direzione)}`}${caso(o)})`];
   return [`${v}.carico_distribuito(${T(b.asta.nome)}, ${n(o.q)}${o.direzione === "z" ? "" : `, direzione=${T(o.direzione)}`}${caso(o)})`];
+}
+export function molla(dati, v, b, o) {
+  const k = [["kx", o.kx], ["kz", o.kz], ["kr", o.kr]].filter(([, x]) => x);
+  if (!k.length) throw new Error("Scrivi almeno una rigidezza maggiore di zero.");
+  if (k.some(([, x]) => x < 0)) throw new Error("La rigidezza di una molla non può essere negativa.");
+  const taglio = b.nodo ? [] : dividi(dati, v, b.punto);
+  if (!b.nodo && !taglio.length) throw new Error("Una molla va su un nodo o su un punto di un'asta.");
+  return [...taglio, `${v}.molla(${P(b.nodo ?? b.punto)}, ${k.map(([c, x]) => `${c}=${n(x)}`).join(", ")})`];
+}
+export function temperatura(dati, v, b, o) {
+  if (!b.asta) throw new Error("Clicca sull'asta che cambia temperatura.");
+  const t = [["uniforme", o.uniforme], ["farfalla", o.farfalla]].filter(([, x]) => x).map(([c, x]) => `${c}=${n(x)}`).join(", ");
+  if (!t) throw new Error("Scrivi almeno un valore diverso da zero.");
+  return [`${v}.temperatura(${T(b.asta.nome)}, ${t}${caso(o)})`];
 }
 export function forza(dati, v, b, o) {
   const f = [["fx", o.fx], ["fz", o.fz], ["m", o.m]].filter(([, x]) => x).map(([k, x]) => `${k}=${n(x)}`).join(", ");

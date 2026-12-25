@@ -35,6 +35,9 @@
         <dt><code>m.asta((x1, z1), (x2, z2), "IPE 270")</code></dt><dd>Crea un'asta. Aggiungi <code>cerniera_inizio=True</code> o <code>cerniera_fine=True</code> per una cerniera.</dd>
         <dt><code>m.vincolo((x, z), "incastro")</code></dt><dd>Anche: cerniera, carrello, carrello verticale, pattino.</dd>
         <dt><code>m.carico_distribuito(t, -10)</code></dt><dd>kN per metro di asta; verso il basso è negativo.</dd>
+        <dt><code>m.carico_trapezio(t, 0, -10, da=1, a=4)</code></dt><dd>Carico che varia da 0 a −10 kN/m fra 1 e 4 m dall'inizio. Senza <code>da</code> e <code>a</code> copre tutta l'asta.</dd>
+        <dt><code>m.temperatura(t, 25, farfalla=10)</code></dt><dd>25 °C in più in tutta l'asta e lembo inferiore 10 °C più caldo di quello superiore. Per le sezioni non in acciaio serve <code>alfa</code>, per la farfalla l'altezza <code>h</code>: <code>Sezione("30x50", A=0.15, I=3.125e-3, E=31e6, h=0.5, alfa=10e-6)</code>.</dd>
+        <dt><code>m.molla((x, z), kz=5000)</code></dt><dd>Vincolo elastico: <code>kx</code> e <code>kz</code> in kN/m, <code>kr</code> in kNm/rad. Va scritto dopo il vincolo dello stesso nodo.</dd>
         <dt><code>m.forza_su_asta(t, 2, fz=-20)</code></dt><dd>Forza in kN a 2 m dall'inizio dell'asta.</dd>
         <dt><code>m.forza_nodo((x, z), fx=5, fz=-20, m=3)</code></dt><dd>Forze in kN e momento in kNm su un nodo.</dd>
         <dt><code>m.cedimento((x, z), dz=-0.01)</code></dt><dd>Spostamento imposto a un vincolo, in metri.</dd>

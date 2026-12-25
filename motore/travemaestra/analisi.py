@@ -36,23 +36,36 @@ def rotazione(asta):
     return T
 
 
-def forze_equivalenti(L, p, q, forze):
-    """Forze ai nodi equivalenti ai carichi lungo l'asta, con gli estremi incastrati."""
+# Tre punti di Gauss integrano senza errore i polinomi fino al quinto grado: qui il carico (1°) per la funzione di forma (3°).
+_GAUSS = [(0.5 - 0.15**0.5, 5 / 18), (0.5, 8 / 18), (0.5 + 0.15**0.5, 5 / 18)]
+
+
+def forze_equivalenti(L, p, q, forze, trapezi=(), rigidezze=(0.0, 0.0), termico=(0.0, 0.0)):
+    """Forze ai nodi equivalenti ai carichi lungo l'asta, con gli estremi incastrati.
+
+    Con gli estremi bloccati la temperatura dà N = −EA ε e M = −EI κ costanti (termico = (ε, κ), rigidezze = (EA, EI))."""
+    forze = [*forze, *((a + g * (b - a), w * (b - a) * (p1 + g * (p2 - p1)), w * (b - a) * (q1 + g * (q2 - q1)))
+                       for a, b, p1, p2, q1, q2 in trapezi for g, w in _GAUSS)]
     f = np.array([p * L / 2, q * L / 2, q * L**2 / 12, p * L / 2, q * L / 2, -q * L**2 / 12], dtype=float)
     for a, P, Q in forze:
         b = L - a
         f += [P * b / L, Q * b**2 * (3 * a + b) / L**3, Q * a * b**2 / L**2,
               P * a / L, Q * a**2 * (a + 3 * b) / L**3, -Q * a**2 * b / L**2]
-    return f
+    N, M = rigidezze[0] * termico[0], rigidezze[1] * termico[1]
+    return f + [-N, 0, -M, N, 0, M]
 
 
 class _DatiAsta:
     """Grandezze di calcolo di un'asta; le rotazioni con cerniera sono eliminate in anticipo."""
 
-    def __init__(self, asta, p, q, forze):
+    def __init__(self, asta, p, q, forze, trapezi=(), termico=(0.0, 0.0)):
         self.asta, self.p, self.q, self.forze = asta, p, q, sorted(forze)
+        self.trapezi, self.termico = list(trapezi), termico
+        # Un trapezio è la differenza di due carichi che non finiscono: uno parte da «a», l'altro da «b» e lo annulla.
+        self.rampe = [r for a, b, p1, p2, q1, q2 in self.trapezi for kp, kq in [((p2 - p1) / (b - a), (q2 - q1) / (b - a))]
+                      for r in ((a, p1, kp, q1, kq), (b, -p2, -kp, -q2, -kq))]
         self.k = rigidezza_locale(asta)
-        self.f = forze_equivalenti(asta.L, p, q, self.forze)
+        self.f = forze_equivalenti(asta.L, p, q, self.forze, self.trapezi, (asta.sezione.E * asta.sezione.A, asta.sezione.E * asta.sezione.I), termico)
         self.T = rotazione(asta)
         self.gdl = np.array([3 * (n.n - 1) + g for n in (asta.i, asta.j) for g in range(3)])
         self.libere = [g for g, c in ((2, asta.cerniera_inizio), (5, asta.cerniera_fine)) if c]
@@ -83,6 +96,10 @@ class _DatiAsta:
         for a, P, Q in self.forze:
             if a < x or (a == x and not prima):
                 N, V, M = N - P, V + Q, M + Q * (x - a)
+        for a, p, kp, q, kq in self.rampe:
+            if a < x:
+                t = x - a
+                N, V, M = N - p * t - kp * t**2 / 2, V + q * t + kq * t**2 / 2, M + q * t**2 / 2 + kq * t**3 / 6
         return float(N), float(V), float(M)
 
     def spostamento_locale(self, x):
@@ -94,18 +111,43 @@ class _DatiAsta:
             if a < x:
                 assiale -= P * (x - a)
                 flessione += Q * (x - a)**3 / 6
-        return u[0] + assiale / EA, u[1] + u[2] * x + flessione / EI
+        for a, p, kp, q, kq in self.rampe:
+            if a < x:
+                t = x - a
+                assiale -= p * t**2 / 2 + kp * t**3 / 6
+                flessione += q * t**4 / 24 + kq * t**5 / 120
+        e, c = self.termico
+        return u[0] + assiale / EA + e * x, u[1] + u[2] * x + flessione / EI + c * x**2 / 2
+
+    def _carico(self, x):
+        """Carico distribuito subito dopo x: assiale e trasversale, con le loro pendenze."""
+        v = [self.p, 0.0, self.q, 0.0]
+        for a, b, p1, p2, q1, q2 in self.trapezi:
+            if a <= x < b:
+                kp, kq = (p2 - p1) / (b - a), (q2 - q1) / (b - a)
+                v = [v[0] + p1 + kp * (x - a), v[1] + kp, v[2] + q1 + kq * (x - a), v[3] + kq]
+        return v
 
     def punti_critici(self):
-        """Estremi, punti di applicazione delle forze e sezioni in cui il taglio si annulla."""
-        tagli = sorted({0.0, self.asta.L, *(a for a, _, _ in self.forze)})
+        """Estremi, inizio e fine dei carichi, sezioni in cui si annullano il taglio (M massimo) o il carico (V o N massimo)."""
+        tagli = sorted({0.0, self.asta.L, *(a for a, _, _ in self.forze), *(x for t in self.trapezi for x in t[:2])})
         punti = set(tagli)
-        if self.q:
-            for a, b in zip(tagli, tagli[1:]):
-                x = a - self.sollecitazioni(a)[1] / self.q
-                if a < x < b:
-                    punti.add(x)
+        for a, b in zip(tagli, tagli[1:]):
+            p, kp, q, kq = self._carico(a)
+            zeri = [-p / kp if kp else -1, -q / kq if kq else -1, *_radici(kq / 2, q, self.sollecitazioni(a)[1])]
+            punti.update(a + t for t in zeri if 0 < t < b - a)
         return sorted(punti)
+
+
+def _radici(a, b, c):
+    """Soluzioni reali di a t² + b t + c = 0, nella forma che non perde cifre quando a è piccolo."""
+    if a == 0:
+        return [-c / b] if b else []
+    d = b * b - 4 * a * c
+    if d < 0:
+        return []
+    s = -(b + (d**0.5 if b >= 0 else -d**0.5)) / 2
+    return [s / a, c / s] if s else [0.0]
 
 
 def risolvi(modello, combinazione):
@@ -114,6 +156,7 @@ def risolvi(modello, combinazione):
     n = 3 * len(modello.nodi)
     distribuiti = {a: [0.0, 0.0] for a in modello.aste}
     concentrati = {a: [] for a in modello.aste}
+    trapezi, termici = {a: [] for a in modello.aste}, {a: (0.0, 0.0) for a in modello.aste}
     P = np.zeros(n)
     for caso, c in combinazione.items():
         carichi = modello.casi[caso]
@@ -124,12 +167,19 @@ def risolvi(modello, combinazione):
             distribuiti[asta][1] += c * q
         for asta, x, p, q in carichi.concentrati:
             concentrati[asta].append((x, c * p, c * q))
+        for asta, da, a, *v in carichi.trapezi:
+            trapezi[asta].append((da, a, *(c * u for u in v)))
+        for asta, e, k in carichi.termici:
+            termici[asta] = (termici[asta][0] + c * e, termici[asta][1] + c * k)
 
-    dati = [_DatiAsta(a, *distribuiti[a], concentrati[a]) for a in modello.aste]
+    dati = [_DatiAsta(a, *distribuiti[a], concentrati[a], trapezi[a], termici[a]) for a in modello.aste]
     K, F = np.zeros((n, n)), P.copy()
     for d in dati:
         K[np.ix_(d.gdl, d.gdl)] += d.T.T @ d.kr @ d.T
         F[d.gdl] += d.T.T @ d.fr
+
+    molle = np.array([k for nodo in modello.nodi for k in nodo.molla])
+    K[np.diag_indices(n)] += molle
 
     bloccati, U = np.zeros(n, bool), np.zeros(n)
     for nodo in modello.nodi:
@@ -151,7 +201,7 @@ def risolvi(modello, combinazione):
         Kll = K[np.ix_(liberi, liberi)]
         _controlla_labilita(modello, Kll, np.flatnonzero(liberi))
         U[liberi] = np.linalg.solve(Kll, F[liberi] - K[np.ix_(liberi, bloccati)] @ U[bloccati])
-    R = np.where(bloccati, K @ U - F, 0.0)
+    R = np.where(bloccati, K @ U - F, -molle * U)   # la molla spinge contro lo spostamento
     for d in dati:
         d.chiudi(U)
     return Risultati(modello, dict(combinazione), dati, K, F, P, U, R, liberi, bloccati)
@@ -217,7 +267,7 @@ class Risultati:
         return float(c * u - s * w), float(s * u + c * w)
 
     def reazione(self, punto):
-        """Reazioni (orizzontale, verticale, momento) del vincolo nel punto dato."""
+        """Reazioni (orizzontale, verticale, momento) del vincolo o della molla nel punto dato."""
         n = self.modello._nodo_esistente(punto)
         return tuple(float(v) for v in self.R[3 * n.n - 3:3 * n.n])
 
@@ -246,7 +296,9 @@ class Risultati:
                 aggiungi(nodo.x, nodo.z, *f[i:i + 3])
         for d in self.dati:
             c, s = d.asta.coseni
-            for x, p, q in [(d.asta.L / 2, d.p * d.asta.L, d.q * d.asta.L), *d.forze]:
+            risultanti = [(a + g * (b - a), w * (b - a) * (p1 + g * (p2 - p1)), w * (b - a) * (q1 + g * (q2 - q1)))
+                          for a, b, p1, p2, q1, q2 in d.trapezi for g, w in _GAUSS]
+            for x, p, q in [(d.asta.L / 2, d.p * d.asta.L, d.q * d.asta.L), *d.forze, *risultanti]:
                 aggiungi(d.asta.i.x + c * x, d.asta.i.z + s * x, c * p - s * q, s * p + c * q)
         return float(abs(somma).max() / scala) if scala else 0.0
 
@@ -265,11 +317,12 @@ class Risultati:
                  f"Le incognite sono {len(nl)}: {', '.join(nl) or 'nessuna'}.", matrici=[]),
             dict(titolo="Rigidezza di ogni asta", testo="Ogni colonna contiene le forze agli estremi quando un solo spostamento vale 1 e gli altri sono bloccati.",
                  matrici=[mat(f"Asta {d.asta.nome}, L = {d.asta.L:.4g} m", d.k, loc, loc) for d in self.dati]),
-            dict(titolo="Porta i carichi nei nodi", testo="I carichi lungo l'asta diventano forze equivalenti, opposte alle reazioni di un'asta incastrata.",
+            dict(titolo="Porta i carichi nei nodi", testo="I carichi lungo l'asta, e le variazioni di temperatura, diventano forze equivalenti, opposte alle reazioni di un'asta incastrata.",
                  matrici=[mat(f"Asta {d.asta.nome}", d.f, loc, ["f"]) for d in self.dati]),
             dict(titolo="Ruota nel riferimento generale", testo="Le cerniere sono già state eliminate; poi la matrice di ogni asta si riferisce agli assi x e z.",
                  matrici=[mat(f"Asta {d.asta.nome}", d.T.T @ d.kr @ d.T, [nomi[i] for i in d.gdl], [nomi[i] for i in d.gdl]) for d in self.dati]),
-            dict(titolo="Assembla", testo="I contributi delle aste si sommano nelle righe e colonne dei propri spostamenti.",
+            dict(titolo="Assembla", testo="I contributi delle aste si sommano nelle righe e colonne dei propri spostamenti."
+                 + (" Le rigidezze delle molle si aggiungono sulla diagonale." if any(any(n.molla) for n in self.modello.nodi) else ""),
                  matrici=[mat("Matrice K", self.K, nomi, nomi), mat("Forze F", self.F, nomi, ["F"])]),
             dict(titolo="Risolvi per gli spostamenti liberi", testo="Si tengono solo le righe e colonne non vincolate. Spostamenti in metri e radianti.",
                  matrici=[mat("Matrice ridotta", self.K[np.ix_(lib, lib)], nl, nl), mat("Spostamenti", self.U[lib], nl, ["U"])] if len(lib) else []),

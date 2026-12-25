@@ -2,7 +2,7 @@
 import math
 from dataclasses import dataclass, field
 
-from .profili import PROFILI, Sezione
+from .profili import ALFA_ACCIAIO, E_ACCIAIO, PROFILI, Sezione
 
 # Per ogni vincolo: spostamento x, spostamento z, rotazione bloccati
 VINCOLI = {
@@ -26,6 +26,7 @@ class Nodo:
     z: float
     vincolo: str | None = None
     cedimento: tuple = (0.0, 0.0, 0.0)
+    molla: tuple = (0.0, 0.0, 0.0)     # rigidezze kx, kz [kN/m] e kr [kNm/rad]
 
     def __str__(self):
         return f"({self.x:g}, {self.z:g})"
@@ -56,6 +57,22 @@ class Carichi:
     nodi: list = field(default_factory=list)          # (nodo, fx, fz, m)
     distribuiti: list = field(default_factory=list)   # (asta, p assiale, q trasversale)
     concentrati: list = field(default_factory=list)   # (asta, x, P assiale, Q trasversale)
+    trapezi: list = field(default_factory=list)       # (asta, da, a, p1, p2, q1, q2): lineari fra le due distanze
+    termici: list = field(default_factory=list)       # (asta, allungamento unitario, curvatura [1/m]) imposti
+
+    def vuoto(self):
+        return not any(vars(self).values())
+
+
+def _spezza(trapezio, x, seconda):
+    """Divide un carico trapezio alla distanza x: la parte oltre x passa all'asta «seconda»."""
+    asta, da, a, *v = trapezio
+    if a <= x:
+        return [trapezio]
+    if da >= x:
+        return [(seconda, da - x, min(a - x, seconda.L), *v)]
+    p, q = (u + (w - u) * (x - da) / (a - da) for u, w in (v[:2], v[2:]))
+    return [(asta, da, x, v[0], p, v[2], q), (seconda, 0.0, min(a - x, seconda.L), p, v[1], q, v[3])]
 
 
 def _numero(v, che_cosa):
@@ -125,6 +142,11 @@ class Modello:
             carichi.distribuiti += [(seconda, p, q) for d, p, q in carichi.distribuiti if d is asta]
             carichi.concentrati = [(seconda, min(d - a, seconda.L), p, q) if b is asta and d > a else (b, d, p, q)
                                    for b, d, p, q in carichi.concentrati]
+            carichi.termici += [(seconda, e, k) for d, e, k in carichi.termici if d is asta]
+            trapezi = []
+            for t in carichi.trapezi:
+                trapezi += _spezza(t, a, seconda) if t[0] is asta else [t]
+            carichi.trapezi = trapezi
         return seconda
 
     def rimuovi_asta(self, asta):
@@ -147,7 +169,17 @@ class Modello:
             raise ErroreModello(f"Vincolo «{tipo}» sconosciuto. Disponibili: {', '.join([*VINCOLI, LIBERO])}.")
         nodo = self._nodo_esistente(punto)
         nodo.vincolo = None if tipo == LIBERO else tipo
-        nodo.cedimento = (0.0, 0.0, 0.0)
+        nodo.cedimento = nodo.molla = (0.0, 0.0, 0.0)
+
+    def molla(self, punto, kx=0.0, kz=0.0, kr=0.0):
+        """Vincolo elastico: rigidezze in kN/m e, per la rotazione, kNm/rad. Si somma al vincolo già presente nel nodo."""
+        n = self._nodo_esistente(punto)
+        k = tuple(_numero(v, "Rigidezza della molla") for v in (kx, kz, kr))
+        if min(k) < 0:
+            raise ErroreModello("La rigidezza di una molla non può essere negativa.")
+        if any(v and b for v, b in zip(k, VINCOLI.get(n.vincolo, (False,) * 3))):
+            raise ErroreModello(f"Nel nodo {n} la molla agisce in una direzione già bloccata dal vincolo.")
+        n.molla = k
 
     def cedimento(self, punto, dx=0.0, dz=0.0, r=0.0):
         """Spostamento imposto a un vincolo (m, rad)."""
@@ -167,14 +199,33 @@ class Modello:
     def carico_distribuito(self, asta, q, direzione="z", caso="Carichi"):
         """Carico uniforme q (kN per metro di asta). Direzione: "z", "x" o "asta" (perpendicolare)."""
         asta = self._asta(asta)
-        q = _numero(q, "Carico distribuito")
-        if direzione == "asta":
-            p, t = 0.0, q
-        elif direzione in ("x", "z"):
-            p, t = self._nel_riferimento(asta, *((q, 0.0) if direzione == "x" else (0.0, q)))
-        else:
-            raise ErroreModello('La direzione del carico può essere "z", "x" o "asta".')
-        self._caso(caso).distribuiti.append((asta, p, t))
+        self._caso(caso).distribuiti.append((asta, *self._orientato(asta, _numero(q, "Carico distribuito"), direzione)))
+
+    def carico_trapezio(self, asta, q1, q2, da=0.0, a=None, direzione="z", caso="Carichi"):
+        """Carico che varia in modo lineare da q1 a q2 (kN per metro di asta) fra le distanze da e a (m) dall'inizio.
+
+        Senza da e a copre tutta l'asta; con q1 = 0 oppure q2 = 0 è triangolare."""
+        asta = self._asta(asta)
+        q1, q2, da = _numero(q1, "Carico iniziale"), _numero(q2, "Carico finale"), _numero(da, "Inizio del carico")
+        a = asta.L if a is None else _numero(a, "Fine del carico")
+        if not 0 <= da < a <= asta.L + 1e-9:
+            raise ErroreModello(f"Il carico fra {da:g} m e {a:g} m non sta sull'asta {asta.nome}, lunga {asta.L:g} m.")
+        (p1, t1), (p2, t2) = (self._orientato(asta, q, direzione) for q in (q1, q2))
+        self._caso(caso).trapezi.append((asta, da, min(a, asta.L), p1, p2, t1, t2))
+
+    def temperatura(self, asta, uniforme=0.0, farfalla=0.0, caso="Carichi"):
+        """Variazione di temperatura (°C) rispetto a quella di costruzione.
+
+        uniforme: uguale in tutta la sezione. farfalla: quanto il lembo inferiore è più caldo di quello superiore, con
+        andamento lineare; in un'asta non orizzontale il lembo inferiore è quello a destra di chi va dall'inizio alla fine."""
+        asta = self._asta(asta)
+        du, df, s = _numero(uniforme, "Temperatura uniforme"), _numero(farfalla, "Differenza di temperatura"), asta.sezione
+        alfa = s.alfa if s.alfa is not None else ALFA_ACCIAIO if s.E == E_ACCIAIO else None
+        if alfa is None:
+            raise ErroreModello(f"Sezione «{s.nome}»: indica alfa, la dilatazione termica (NTC 2018 Tab. 3.5.III: calcestruzzo 10e-6, acciaio 12e-6).")
+        if df and not (s.h and _numero(s.h, "Altezza della sezione") > 0):
+            raise ErroreModello(f"Sezione «{s.nome}»: indica l'altezza h in metri per la temperatura diversa fra i due lembi.")
+        self._caso(caso).termici.append((asta, _numero(alfa, "Dilatazione termica") * du, alfa * df / s.h if df else 0.0))
 
     def forza_su_asta(self, asta, x, fx=0.0, fz=0.0, caso="Carichi"):
         """Forza concentrata (kN) a distanza x (m) dall'inizio dell'asta."""
@@ -192,13 +243,13 @@ class Modello:
         else:
             dove = self._nodo_esistente(dove)
         for c in self.casi.values():
-            for gruppo in ("nodi", "distribuiti", "concentrati"):
+            for gruppo in vars(c):
                 setattr(c, gruppo, [f for f in getattr(c, gruppo) if f[0] is not dove])
 
     def avvisi(self, combinazione):
         """Situazioni lecite ma sospette, da segnalare allo studente."""
         testi = [f"Il caso di carico «{c}» non è nella combinazione: non è stato considerato."
-                 for c, v in self.casi.items() if c not in combinazione and (v.nodi or v.distribuiti or v.concentrati)]
+                 for c, v in self.casi.items() if c not in combinazione and not v.vuoto()]
         for a in self.aste:
             c, s = a.coseni
             for n in self.nodi:
@@ -254,6 +305,14 @@ class Modello:
 
     def _caso(self, nome):
         return self.casi.setdefault(nome, Carichi())
+
+    def _orientato(self, asta, q, direzione):
+        """Componenti (assiale, trasversale) di un carico per metro di asta."""
+        if direzione == "asta":
+            return 0.0, q
+        if direzione not in ("x", "z"):
+            raise ErroreModello('La direzione del carico può essere "z", "x" o "asta".')
+        return self._nel_riferimento(asta, *((q, 0.0) if direzione == "x" else (0.0, q)))
 
     @staticmethod
     def _nel_riferimento(asta, fx, fz):

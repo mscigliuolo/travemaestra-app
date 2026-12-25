@@ -119,4 +119,39 @@ for i in range(campi):
 m.vincolo((0, 0), "cerniera")
 m.vincolo((campi * passo, 0), "carrello")
 `,
+  "Muro e terreno": `from travemaestra import Modello, Sezione
+
+m = Modello("Striscia di muro")
+
+# Striscia di muro larga 1 m e spessa 30 cm; la spinta cresce con la profondità
+muro = Sezione("Muro 100x30", A=0.30, I=1 * 0.30**3 / 12, E=30e6)
+
+t = m.asta((0, 0), (0, 3), muro)
+m.vincolo((0, 0), "incastro")
+m.carico_trapezio(t, 20, 0, direzione="x")   # 20 kN/m al piede, zero in cima
+`,
+  "Trave scaldata": inizio + `m = Modello("Trave scaldata")
+
+# Due campate: d'estate il lato di sopra è più caldo di quello di sotto
+for x in (0, 6):
+    t = m.asta((x, 0), (x + 6, 0), "IPE 270")
+    m.temperatura(t, 25, farfalla=-20, caso="Temperatura")
+m.vincolo((0, 0), "cerniera")
+m.vincolo((6, 0), "carrello")
+m.vincolo((12, 0), "carrello")
+
+# Prova: sostituisci un carrello con una cerniera. Che cosa succede a N?
+`,
+  "Trave su appoggio elastico": inizio + `m = Modello("Appoggio elastico")
+
+# L'appoggio in mezzo è una trave secondaria: cede in proporzione alla forza
+for x in (0, 4):
+    t = m.asta((x, 0), (x + 4, 0), "IPE 220")
+    m.carico_distribuito(t, -15)
+m.vincolo((0, 0), "cerniera")
+m.vincolo((8, 0), "carrello")
+m.molla((4, 0), kz=2000)
+
+# Prova: aumenta kz. Il momento in mezzo cambia segno e si avvicina a -30 kNm, quello di un appoggio rigido
+`,
 };

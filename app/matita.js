@@ -14,10 +14,14 @@ const strumenti = {
     { nome: "sezione", testo: "Profilo", scelte: Object.fromEntries(d.profili.map((p) => [p, p])) },
     { nome: "cernieraInizio", testo: "Cerniera all'inizio", tipo: "checkbox" }, { nome: "cernieraFine", testo: "Cerniera alla fine", tipo: "checkbox" }] },
   Vincolo: { guida: "Chiediti: qui la struttura può spostarsi? Può ruotare? Scegli il vincolo e clicca sul punto.", campi: () => [{ nome: "tipo", testo: "Vincolo", scelte: vincoli }], comando: comandi.vincolo },
-  Carico: { guida: "Carico distribuito: clicca sull'asta. Verso il basso e verso sinistra è negativo.", campi: (d) => [
-    numero("q", "kN/m", -10), { nome: "direzione", testo: "Direzione", scelte: { z: "Verticale", x: "Orizzontale", asta: "Perpendicolare all'asta" } }, casoDi(d)], comando: comandi.carico },
+  Molla: { guida: "Vincolo elastico: cede in proporzione alla forza. Scrivi le rigidezze e clicca sul punto; si somma al vincolo già presente.", campi: () => [
+    numero("kx", "Orizzontale kN/m", 0, { min: 0 }), numero("kz", "Verticale kN/m", 1000, { min: 0 }), numero("kr", "Rotazione kNm/rad", 0, { min: 0 })], comando: comandi.molla },
+  Carico: { guida: "Carico distribuito: clicca sull'asta. Verso il basso e verso sinistra è negativo. Con due valori diversi varia in modo lineare dall'inizio alla fine dell'asta.", campi: (d) => [
+    numero("q", "kN/m", -10), numero("q2", "alla fine kN/m", null, { placeholder: "uguale", "data-vuoto": "" }), { nome: "direzione", testo: "Direzione", scelte: { z: "Verticale", x: "Orizzontale", asta: "Perpendicolare all'asta" } }, casoDi(d)], comando: comandi.carico },
   Forza: { guida: "Forza concentrata: clicca su un nodo o lungo un'asta.", campi: (d) => [
     numero("fx", "Orizzontale kN", 0), numero("fz", "Verticale kN", -10), numero("m", "Momento kNm", 0), casoDi(d)], comando: comandi.forza },
+  Temperatura: { guida: "Variazione di temperatura: clicca sull'asta. «Lembo inferiore» è quanto il lato di sotto è più caldo di quello di sopra.", campi: (d) => [
+    numero("uniforme", "Uniforme °C", 25), numero("farfalla", "Lembo inferiore °C", 0), casoDi(d)], comando: comandi.temperatura },
   Cancella: { guida: "Clicca su ciò che vuoi togliere.", campi: () => [{ nome: "cosa", testo: "Togli", scelte: { asta: "L'asta", carichi: "I suoi carichi" } }], comando: comandi.cancella },
   Foto: { guida: "Scegli una foto scattata di fronte. Poi clicca due punti di cui conosci la distanza: il primo diventa il punto (0; 0). La foto resta sul tuo computer.", campi: () => [
     { nome: "file", testo: "Foto", tipo: "file", attr: { accept: "image/*" } }, numero("distanza", "Distanza nota m", 3, { min: 0.01 }),
@@ -73,7 +77,7 @@ export function creaMatita({ barra, opzioni, guida, ridisegna, esegui, dati, mos
     if (stato.strumento === "Foto" && stato.foto) opzioni.append(b("Togli foto", "Togli la foto", () => { togliFoto(); ridisegna(); mostraOpzioni(); }));
   }
   const valori = () => Object.fromEntries([...opzioni.elements].filter((e) => e.name && e.type !== "file").map((e) =>
-    [e.name, e.type === "checkbox" ? e.checked : e.type === "number" ? e.valueAsNumber || 0 : e.value.trim()]));
+    [e.name, e.type === "checkbox" ? e.checked : e.type === "number" ? (e.value === "" && "vuoto" in e.dataset ? null : e.valueAsNumber || 0) : e.value.trim()]));
 
   async function apri(file) {
     if (!file) return;
@@ -109,7 +113,7 @@ export function creaMatita({ barra, opzioni, guida, ridisegna, esegui, dati, mos
     const linea = (e, a, b) => { for (const [k, v] of Object.entries({ x1: g.X(a.x), y1: g.Y(a.z), x2: g.X(b.x), y2: g.Y(b.z), visibility: "visible" })) e.setAttribute(k, v); };
     const foto = stato.strumento === "Foto";
     const trova = (e) => { const p = g.inMondo(e), d = dati(); return foto ? { punto: p } : d ? comandi.bersaglio(d, p, g.k, stato.passo) : { nodo: null, asta: null, punto: p }; };
-    const suAsta = () => stato.strumento === "Carico" || stato.strumento === "Forza" || stato.strumento === "Cancella";
+    const suAsta = () => stato.strumento === "Carico" || stato.strumento === "Temperatura" || stato.strumento === "Forza" || stato.strumento === "Cancella";
     const muovi = (e) => {
       const b = trova(e), d = dati();
       let p = b.punto;

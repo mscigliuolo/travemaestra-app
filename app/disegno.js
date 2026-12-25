@@ -78,7 +78,7 @@ export function disegna(contenitore, dati, vista, leggi, { finestra, passo, foto
     })) });
     if (amp) scrivi(W / 2, 20, `Spostamenti ingranditi ${num(amp, 0)} volte`);
   }
-  for (const n of dati.nodi) simboloVincolo(el, n, X(n.x), Y(n.z), X((x0 + x1) / 2));
+  for (const n of dati.nodi) { simboloVincolo(el, n, X(n.x), Y(n.z), X((x0 + x1) / 2)); if (n.molla) simboloMolla(el, n.molla, X(n.x), Y(n.z), X((x0 + x1) / 2)); }
   for (const n of dati.nodi) el("circle", { class: "nodo", cx: X(n.x), cy: Y(n.z), r: 3 });
   for (const a of aste) a.cerniere.forEach((c, i) => {
     if (c) { const [cx, cy] = a.p(i ? a.L - 8 / k : 8 / k); el("circle", { class: "cern", cx, cy, r: 4 }); }
@@ -100,6 +100,25 @@ export function disegna(contenitore, dati, vista, leggi, { finestra, passo, foto
       el("polyline", { class: "car", points: linea([code[0], code.at(-1)]) });
       const [mx, my] = a.p(a.L / 2);
       scrivi(mx - d[0] * 1.5 - (Math.abs(d[0]) > 20 ? Math.sign(d[0]) * 30 : 0), my - d[1] * 1.5 + 4, `${num(q)} kN/m`, "tc");
+    }
+    // carichi trapezi: frecce lunghe in proporzione al valore, dalla parte da cui arrivano
+    const trapezi = dati.carichi.trapezi ?? [], qmax = Math.max(...trapezi.flatMap(([, , , ax, az, bx, bz]) => [Math.hypot(ax, az), Math.hypot(bx, bz)]), 0);
+    for (const [n, da, fine, ax, az, bx, bz] of trapezi) {
+      const a = aste[n - 1], parti = Math.max(3, Math.round((fine - da) * k / 24)), code = [];
+      for (let i = 0; i <= parti; i++) {
+        const t = i / parti, d = [(ax + (bx - ax) * t) / qmax * 34, -(az + (bz - az) * t) / qmax * 34], [x, y] = a.p(da + (fine - da) * t);
+        if (Math.hypot(...d) > 9) freccia(x, y, ...d);
+        code.push([x - d[0], y - d[1]]);
+      }
+      if (qmax > 1e-9) el("polyline", { class: "car", points: linea([a.p(da), ...code, a.p(fine)]) });
+      for (const [i, qx, qz] of [[0, ax, az], [parti, bx, bz]]) if (Math.hypot(qx, qz) > 1e-9) {
+        const q = Math.hypot(qx, qz);
+        scrivi(code[i][0] - qx / q * 34, code[i][1] + qz / q * 12 + 4, `${num(q)} kN/m`, "tc");
+      }
+    }
+    for (const [n, e, c] of dati.carichi.termici ?? []) {
+      const [x, y] = aste[n - 1].p(aste[n - 1].L / 2, -20), parti = [e && `ε = ${num(e * 1000, 3)} ‰`, c && `κ = ${num(c * 1000, 3)} ‰/m`].filter(Boolean);
+      if (parti.length) scrivi(x, y + 4, `temperatura: ${parti.join(", ")}`, "tc");
     }
     const forza = (x, y, fx, fz) => {
       const F = Math.hypot(fx, fz);
@@ -169,6 +188,14 @@ function griglia(el, X, Y, k, W, H, passo) {
 function valoriDaScrivere(a, vista) {
   const [min, max] = a.estremi[vista];
   return Math.abs(max[1] - min[1]) < 1e-6 * Math.abs(max[1]) ? [[a.L / 2, max[1], true]] : [min, max];
+}
+
+// Molle: zig-zag nella direzione in cui agiscono, spirale per la rotazione.
+function simboloMolla(el, [kx, kz, kr], x, y, centro) {
+  const v = (d) => el("path", { class: "vinc molla", d }), l = x <= centro ? -1 : 1;
+  if (kz) v(`M${x},${y}v5l6,3l-12,5l12,5l-12,5l6,3v4M${x - 11},${y + 30}h22`);
+  if (kx) v(`M${x},${y}h${5 * l}l${3 * l},-6l${5 * l},12l${5 * l},-12l${5 * l},12l${3 * l},-6h${4 * l}M${x + 30 * l},${y - 11}v22`);
+  if (kr) v(`M${x},${y}a4,4 0 0 1 8,0a7,7 0 0 1 -14,0a10,10 0 0 1 20,0`);
 }
 
 function simboloVincolo(el, n, x, y, centro) {
