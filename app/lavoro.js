@@ -430,14 +430,17 @@ function verificaElemento(p, e, valido) {
     const L0 = s.L0 ?? (trave ? 0 : P.piano(p, e.piano).quota - (P.pianoSotto(p, e.piano)?.quota ?? 0));
     const MEd = Math.max(0, ...s.MEd.map((m) => Math.abs(m.M)));
     const Llt = trave && s.L0 ? s.L0 : 0;
-    const r = astaAcciaio({ profilo: nome, acciaio: CARPENTERIA(), NEd: s.NEd, MEd, VEd: s.VEd, L0, Llt });
+    const Mz = s.mano.Mz ?? 0, Tt = s.mano.Tt ?? 0, fori = s.mano.fori ?? 0, d0 = s.mano.d0 ?? 0;
+    if (fori > 0 && !(d0 > 0)) throw new Error("Fori: scrivi anche il diametro d0 [mm].");
+    const r = astaAcciaio({ profilo: nome, acciaio: CARPENTERIA(), NEd: s.NEd, MEd, Mz, VEd: s.VEd, L0, Llt, fori, d0, Tt });
+    const avvFori = fori > 0 && !(s.NEd < 0) ? [`I ${fori} fori contano solo per la trazione (sezione netta [4.2.7]); in compressione e flessione di classe 1 e 2 non riducono la resistenza.`] : [];
     const avvLT = trave ? [Llt ? `Svergolamento con L = ${fmt(Llt)} m fra i ritegni torsionali, momento uniforme (C1 = 1, f = 1): a favore di sicurezza.` : "Svergolamento non verificato: si assume l'ala compressa trattenuta dal solaio. Agli appoggi è compressa l'ala inferiore: se non è trattenuta, scrivi in L0 la distanza fra i ritegni e la verifica si fa."] : [];
     const fc = trave ? frecceTrave(p, e, valido, false) : null;
     return {
       riassunto: `${nome} ${CARPENTERIA()}, classe ${r.sezione.classe}`, sfruttamento: Math.max(r.sfruttamento, fc?.v.sfruttamento ?? 0), fonte: s.fonte,
-      dettaglio: `NEd ${fmt(s.NEd)} kN, MEd ${fmt(MEd)} kNm, VEd ${fmt(s.VEd)} kN → Mc,Rd ${fmt(r.sezione.Mc)} kNm, Vc,Rd ${fmt(r.sezione.Vc)} kN${r.instabilita ? `, Nb,Rd ${fmt(r.instabilita.Nb)} kN (L0 = ${fmt(L0)} m)` : ""}${r.svergolamento ? `, Mb,Rd ${fmt(r.svergolamento.Mb)} kNm (L = ${fmt(Llt)} m)` : ""}${r.pressoInflessione ? `, presso-flessione ${fmt(r.pressoInflessione.sfruttamento, 3)}` : ""}${fc?.testo ?? ""}`,
-      gruppi: [["Resistenza della sezione", r.sezione.passi], ...(r.instabilita ? [["Instabilità dell'asta compressa", r.instabilita.passi.slice(4)]] : []), ...(r.svergolamento ? [["Svergolamento (instabilità flesso-torsionale)", r.svergolamento.passi]] : []), ...(r.pressoInflessione ? [["Stabilità a compressione e flessione", r.pressoInflessione.passi]] : []), ...(fc ? [fc.gruppo] : [])],
-      avvisi: [...r.avvisi, ...avvisiCalc, ...avvLT],
+      dettaglio: `NEd ${fmt(s.NEd)} kN, MEd ${fmt(MEd)} kNm${Mz ? `, Mz ${fmt(Mz)} kNm` : ""}, VEd ${fmt(s.VEd)} kN → Mc,Rd ${fmt(r.sezione.Mc)} kNm, Vc,Rd ${fmt(r.sezione.Vc)} kN${r.instabilita ? `, Nb,Rd ${fmt(r.instabilita.Nb)} kN (L0 = ${fmt(L0)} m)` : ""}${r.svergolamento ? `, Mb,Rd ${fmt(r.svergolamento.Mb)} kNm (L = ${fmt(Llt)} m)` : ""}${r.pressoInflessione ? `, presso-flessione ${fmt(r.pressoInflessione.sfruttamento, 3)}` : ""}${r.biassiale ? `, biassiale ${fmt(r.biassiale.sfruttamento, 3)}` : ""}${r.torsione ? `, τt ${fmt(r.torsione.tau, 1)} N/mm², Vpl,T,Rd ${fmt(r.torsione.VplT)} kN` : ""}${r.trazione ? `, Nt,Rd ${fmt(r.trazione.Nt)} kN con ${fori} fori` : ""}${fc?.testo ?? ""}`,
+      gruppi: [["Resistenza della sezione", r.sezione.passi], ...(r.instabilita ? [["Instabilità dell'asta compressa", r.instabilita.passi.slice(4)]] : []), ...(r.svergolamento ? [["Svergolamento (instabilità flesso-torsionale)", r.svergolamento.passi]] : []), ...(r.pressoInflessione ? [["Stabilità a compressione e flessione", r.pressoInflessione.passi]] : []), ...(r.biassiale ? [["Flessione biassiale della sezione", r.biassiale.passi.filter((x) => x.cosa.startsWith("Resistenze") || x.cosa.startsWith("Verifica"))]] : []), ...(r.trazione ? [["Trazione con la sezione forata", r.trazione.passi]] : []), ...(r.torsione ? [["Torsione", r.torsione.passi]] : []), ...(fc ? [fc.gruppo] : [])],
+      avvisi: [...r.avvisi, ...avvisiCalc, ...avvLT, ...avvFori],
     };
   }
   return null;
@@ -509,7 +512,7 @@ function vistaElementi() {
     box.append(crea("label", { textContent: "Acciaio da carpenteria (Tab. 4.2.I) " }, sc));
   }
   if (!elementi.length) { box.append(crea("p", { textContent: ca ? "Nessuna trave in c.a.: disegnane una con la disciplina Calcestruzzo." : "Nessun elemento in acciaio: passa alla disciplina Acciaio e disegna travi o pilastri." })); return box; }
-  const unita = { MEd: "kNm", VEd: "kN", NEd: "kN", L0: "m", Mx: "kNm", My: "kNm", Vx: "kN", Vy: "kN" };
+  const unita = { MEd: "kNm", Mz: "kNm", Tt: "kNm", fori: "n.", d0: "mm", VEd: "kN", NEd: "kN", L0: "m", Mx: "kNm", My: "kNm", Vx: "kN", Vy: "kN" };
   const suggerito = (e, c, pilastroCa) => {
     const x = valido ? e.sollCalc : null;
     if (!x) return c === "L0" && pilastroCa ? fmt(altezzaPiano(p, e)) : "";
@@ -548,7 +551,10 @@ function vistaElementi() {
     const pil = p.pilastri.filter((e) => (e.materiale ?? "ca") === "ca");
     box.append(crea("div", { innerHTML: `<h2>Pilastri in c.a.</h2><p>Barre lungo il perimetro, staffe e pressoflessione deviata (NTC 2018 §4.1.2.3.4.2, [4.1.19]; armature [4.1.46], §4.1.6.1.2). Per NEd in grigio la compressione massima e la minima. Mx agisce nel piano x-z (altezza b della sezione), My nel piano y-z (altezza h). L0 vuoto = altezza di piano.</p>` }));
     if (pil.length) tabella(pil, CAMPI_PILASTRO, true); else box.append(crea("p", { textContent: "Nessun pilastro in c.a." }));
-  } else tabella(elementi, ["NEd", "MEd", "VEd", "L0"], false);
+  } else {
+    tabella(elementi, ["NEd", "MEd", "Mz", "VEd", "Tt", "L0", "fori", "d0"], false);
+    box.append(crea("p", { className: "nota", textContent: "MEd agisce nel piano dell'anima (asse forte), Mz nel piano delle ali (asse debole): Mz si scrive a mano e attiva la flessione biassiale [4.2.38]-[4.2.39]. Tt è il momento torcente (torsione uniforme, ingobbamento libero). «fori» è il numero di fori nella stessa sezione trasversale, d0 il loro diametro: servono per la trazione con la sezione netta [4.2.7]." }));
+  }
   const sel = [...elementi, ...(ca ? p.pilastri.filter((e) => (e.materiale ?? "ca") === "ca") : [])].find((e) => e.id === stato.sel);
   if (sel) { try { const v = verificaElemento(p, sel, valido); if (v) box.append(crea("div", { innerHTML: `<h2>Passi di ${esc(sel.id)}</h2><p>Sollecitazioni: ${esc(v.fonte)}. ${esc(v.dettaglio)}</p>${v.html ? v.html() : ""}${passiHtml(v)}` })); } catch { /* errore già in tabella */ } }
   else box.append(crea("p", { className: "nota", textContent: "Seleziona un elemento (clic sul nome) per vederne i passi di calcolo, anche nella finestra Studio." }));
