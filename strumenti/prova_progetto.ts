@@ -1,5 +1,5 @@
 // deno run strumenti/prova_progetto.ts — progetto per piani e modello generato
-import { caricoTotale, coefficientiInviluppo, controlloPiedi, calcoliTelai, firmaCalcoli, inviluppo, leggiInviluppo, pesiPilastri, sezioneElemento, periodoRiferimento, aggiungiPiano, copiaPiano, edificioTipo, modelloCalcolo, nuovoProgetto, pilastro, ripartizione, scriptTelaio, solaio, telai, trave, aggiungiFilo } from "../app/progetto.js";
+import { caricoTotale, coefficientiEsercizio, esercizioDi, coefficientiInviluppo, controlloPiedi, calcoliTelai, firmaCalcoli, inviluppo, leggiInviluppo, pesiPilastri, sezioneElemento, periodoRiferimento, aggiungiPiano, copiaPiano, edificioTipo, modelloCalcolo, nuovoProgetto, pilastro, ripartizione, scriptTelaio, solaio, telai, trave, aggiungiFilo } from "../app/progetto.js";
 const ok = (v: unknown, m: string) => { if (!v) throw new Error(m); };
 const circa = (a: number, b: number) => Math.abs(a - b) < 1e-9;
 const sbaglia = (f: () => unknown, testo: string) => { try { f(); } catch (e) { ok((e as Error).message.includes(testo), (e as Error).message); return; } throw new Error("doveva fallire: " + testo); };
@@ -77,6 +77,20 @@ const t = inv.T1;
 ok(circa(t.Mpos, 57) && t.x.Mpos === 2.5 && t.da.Mpos.endsWith("γG = 1,3, variabili su T1"), "M+ " + JSON.stringify(t));
 ok(circa(t.Mneg_i, 67) && t.da.Mneg_i.endsWith("variabili su T1") && circa(t.Mneg_j, 76) && t.da.Mneg_j.endsWith("variabili su T1, T2") && circa(t.Mneg, 76), "M− " + JSON.stringify(t.da));
 ok(circa(t.VEd, 84.5) && t.x.VEd === 5, "taglio " + t.VEd);
+// Esercizio, categoria A (Tab. 2.5.I: ψ1 = 0,5, ψ2 = 0,3), G con coefficiente 1. Rara Mpos = 30 + 12 = 42; quasi permanente
+// Mpos = 30 + 0,3·12 = 33,6 e Mneg_j = 40 + 0,3·(10 + 6) = 44,8; frequente Mneg_i = 40 + 0,5·10 = 45.
+const ce = coefficientiEsercizio(p);
+ok(ce.rara.Q === 1 && ce.frequente.Q === 0.5 && ce.quasiPermanente.Q === 0.3 && ce.rara.G.length === 1 && ce.rara.G[0] === 1, "coefficienti di esercizio");
+const rara = inviluppo([A, B], { coeff: ce.rara }).T1, qp = inviluppo([A, B], { coeff: ce.quasiPermanente }).T1, fr = inviluppo([A, B], { coeff: ce.frequente }).T1;
+ok(circa(rara.Mpos, 42) && circa(qp.Mpos, 33.6) && circa(qp.Mneg_j, 44.8) && circa(fr.Mneg_i, 45), "inviluppi di esercizio");
+// Frecce: trave T8 con abbassamenti [x, N, V, M, w] in m. G: w = −1, −11, −3 mm; la corda a metà è −2, quindi δ1 = 9 mm.
+// Q_T8 abbassa di 4 mm a metà, Q_T9 alza di 1 mm e si scarta: δ2 = 4, δtot = 13 mm a x = 2,5 con il variabile su T8.
+const pw = (w: number[]) => X.map((x, i) => [x, 0, 0, 0, w[i]]);
+const frc = inviluppo([{ telaio: "F", valori: { casi: { G: { T8: pw([-0.001, -0.011, -0.003]) }, Q_T8: { T8: pw([0, -0.004, 0]) }, Q_T9: { T8: pw([0, 0.001, 0]) } } } }], { coeff: ci }).T8.freccia;
+ok(circa(frc.d1, 9) && circa(frc.d2, 4) && circa(frc.tot, 13) && frc.x === 2.5 && frc.L === 5 && frc.su.join() === "T8", "frecce " + JSON.stringify(frc));
+ok(inv.T1.freccia === undefined, "senza abbassamenti niente frecce");
+const pe = structuredClone(p); pe.esercizio = { categoria: "E", ambiente: "ordinarie" };
+ok(firmaCalcoli(pe) !== firmaCalcoli(p) && esercizioDi({}).categoria === "A" && coefficientiEsercizio(pe).quasiPermanente.Q === 0.8, "categoria nella firma");
 // C1 in due telai. γG = 1,3: A 1,3·100 + 1,5·20 = 160 (T2 tira: scaricata); B 1,3·80 + 1,5·15 = 126,5; somma 286,5 − 1,3·10 = 273,5.
 // γG = 1,0: 130 + 102,5 − 10 = 222,5. In testa: 1,0·(−90) + 1,5·2 − 72 + 3 = −156 < 0: mai in trazione.
 ok(circa(inv.C1.NEd, 273.5) && inv.C1.da.NEd === "A + B: γG = 1,3, variabili su T1, T3" && inv.C1.Nt === 0, "N del pilastro " + JSON.stringify(inv.C1));

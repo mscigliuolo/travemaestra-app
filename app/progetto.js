@@ -3,6 +3,7 @@
 // carichi dei solai ripartiti sulle travi che li sostengono. Funzioni pure, provate in strumenti/prova_progetto.ts.
 import { calcestruzzo } from "./materiali.js";
 import { CLASSI_LEGNO } from "./legno.js";
+import { combinazioniEsercizio } from "./esercizio_ca.js";
 
 const TOLL = 1e-6;
 const arrot = (v) => Math.round(v * 1e6) / 1e6;
@@ -73,11 +74,11 @@ export function periodoRiferimento({ tipo = 2, VN = null, classe = "II" } = {}) 
 /** Dati generali del lavoro, come escono dalla procedura guidata. */
 export function nuovoProgetto({ titolo = "Nuovo lavoro", norma = "NTC 2018", cls = "C25/30", acciaio = "B450C",
   sito = { nome: "", lat: null, lon: null, quota: 0, nord: 0, crs: "EPSG:6707", est: 0, nordM: 0 },
-  combinazione = { G: 1.3, Q: 1.5 }, uso = { tipo: 2, VN: 50, classe: "II" }, legno = "GL24h", carpenteria = "S275" } = {}) {
+  combinazione = { G: 1.3, Q: 1.5 }, uso = { tipo: 2, VN: 50, classe: "II" }, legno = "GL24h", carpenteria = "S275", esercizio = ESERCIZIO_BASE } = {}) {
   calcestruzzo(cls);   // controlla che la classe esista
-  periodoRiferimento(uso);
+  periodoRiferimento(uso); combinazioniEsercizio(esercizio.categoria);
   return {
-    titolo, norma, cls, acciaio, legno, carpenteria, sito: { ...sito }, combinazione: { ...combinazione }, uso: { ...uso },
+    titolo, norma, cls, acciaio, legno, carpenteria, sito: { ...sito }, combinazione: { ...combinazione }, uso: { ...uso }, esercizio: { ...esercizio },
     piani: [{ id: "P0", nome: "Fondazione", quota: 0 }],
     fili: [], pilastri: [], travi: [], solai: [], contatore: 1,
   };
@@ -286,7 +287,7 @@ export function scriptTelaio(p, { direzione, valore }, { combinazione = p.combin
     righe.push("", `# Inviluppo SLU (${c.rif}): ogni caso calcolato da solo, con coefficiente 1. La pagina combina in ogni sezione`,
       `# γG = ${c.G.join(" oppure ")} e γQ = ${c.Q} sulle sole travi il cui variabile peggiora l'effetto (disposizione a scacchiera).`,
       "import json", `casi = ${JSON.stringify(casi)}`, "ris = {c: m.calcola({c: 1}) for c in casi}",
-      `valori = {c: {a.nome: [[x, *ris[c].sollecitazioni(a, x)] for x in (a.L * k / ${PARTI_INVILUPPO} for k in range(${PARTI_INVILUPPO + 1}))] for a in m.aste} for c in casi}`,
+      `valori = {c: {a.nome: [[x, *ris[c].sollecitazioni(a, x), ris[c].spostamento(a, x)[1]] for x in (a.L * k / ${PARTI_INVILUPPO} for k in range(${PARTI_INVILUPPO + 1}))] for a in m.aste} for c in casi}`,
       'print("INVILUPPO " + json.dumps({"casi": valori, "equilibrio": {c: ris[c].errore_equilibrio for c in casi}}))');
     combinazione = Object.fromEntries([["G", c.G[0]], ...casi.slice(1).map((k) => [k, c.Q])]);
     nome = "Per il disegno: tutti i carichi con i coefficienti sfavorevoli";
@@ -299,6 +300,14 @@ export function scriptTelaio(p, { direzione, valore }, { combinazione = p.combin
 }
 
 /** Coefficienti dell'inviluppo SLU, NTC 2018 [2.5.1] e Tab. 2.6.I (colonna A1): G sfavorevole γG, favorevole 1,0; Q sfavorevole γQ, favorevole 0. */
+/** Categoria d'uso dei variabili (Tab. 2.5.I) e condizioni ambientali (Tab. 4.1.III) per le verifiche di esercizio. */
+export const ESERCIZIO_BASE = { categoria: "A", ambiente: "ordinarie", frecce: "solaio" };
+export const esercizioDi = (p) => ({ ...ESERCIZIO_BASE, ...(p.esercizio ?? {}) });
+/** Coefficienti delle tre combinazioni di esercizio [2.5.2]-[2.5.4] per l'inviluppo: G sempre 1, Q con ψ quando peggiora. */
+export function coefficientiEsercizio(p) {
+  const c = combinazioniEsercizio(esercizioDi(p).categoria);
+  return Object.fromEntries(Object.entries(c).map(([k, v]) => [k, { G: [1], Q: v.Q, rif: v.rif, parti: PARTI_INVILUPPO }]));
+}
 export function coefficientiInviluppo(p) {
   const { G, Q } = p.combinazione;
   return { G: [G, 1], Q, rif: "NTC 2018 [2.5.1], Tab. 2.6.I (colonna A1)", parti: PARTI_INVILUPPO };
@@ -315,11 +324,11 @@ export function calcoliTelai(p) {
   return telai(p).map((tl) => ({ telaio: tl.nome, script: scriptTelaio(p, tl, { inviluppo: true }) }));
 }
 /** Cambia quando cambia il modo di fare l'inviluppo: i risultati salvati prima diventano superati. */
-const VERSIONE_INVILUPPO = "inviluppo 5\n";
+const VERSIONE_INVILUPPO = "inviluppo 7\n";
 /** Firma dei calcoli (FNV-1a sugli script): se il modello o i carichi cambiano, cambia e i risultati salvati sono superati. */
 export function firmaCalcoli(p) {
   let h = 0x811c9dc5;
-  for (const ch of VERSIONE_INVILUPPO + JSON.stringify(p.combinazione) + calcoliTelai(p).map((c) => c.script).join("\n")) { h ^= ch.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
+  for (const ch of VERSIONE_INVILUPPO + JSON.stringify(p.combinazione) + JSON.stringify(esercizioDi(p)) + calcoliTelai(p).map((c) => c.script).join("\n")) { h ^= ch.charCodeAt(0); h = Math.imul(h, 0x01000193) >>> 0; }
   return h.toString(16).padStart(8, "0");
 }
 /** Valori dei singoli casi stampati dallo script dell'inviluppo (riga «INVILUPPO {...}» nel testo del motore). */
@@ -373,6 +382,19 @@ export function inviluppo(esiti, { coeff, pesi = {} } = {}) {
         prova("Mneg", -Mmin, s, 3, -1, gG);
         prova("VEd", Vmax, s, 2, 1, gG); prova("VEd", -Vmin, s, 2, -1, gG);
         pt.M = Math.max(pt.M, Mmax, -Mmin); pt.V = Math.max(pt.V, Vmax, -Vmin);
+      }
+      // frecce (NTC 2018 §4.2.4.2.1): abbassamento rispetto alla corda fra gli estremi, in mm, verso il basso positivo.
+      // δ1 dai permanenti; δ2 dai variabili delle sole travi che abbassano quella sezione; combinazione caratteristica (coefficienti 1).
+      if (pg[0].length > 4 && !o.freccia) {
+        const rel = (pts) => pts.map((g) => -(g[4] - (pts[0][4] + (pts.at(-1)[4] - pts[0][4]) * g[0] / L)) * 1000);
+        const fG = rel(pg), fQ = nomiQ.map((c) => ({ c, f: casi[c][nome] ? rel(casi[c][nome]) : pg.map(() => 0) }));
+        const fr = { d1: 0, d2: 0, tot: 0, x: 0, L, su: [] };
+        fG.forEach((g, i) => {
+          const giu = fQ.filter((q) => q.f[i] > 0), d2 = giu.reduce((s, q) => s + q.f[i], 0);
+          if (g + d2 > fr.tot) Object.assign(fr, { tot: g + d2, d1: g, x: pg[i][0], su: giu.map((q) => q.c.slice(2)) });
+          fr.d2 = Math.max(fr.d2, d2);
+        });
+        o.freccia = fr;
       }
       // vertice della parabola per tre punti equidistanti, con la stessa disposizione dei carichi del punto di massimo
       if (campata && campata.i > 0 && campata.i < sez.length - 1) {

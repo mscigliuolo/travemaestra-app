@@ -1,11 +1,13 @@
 // Pagina «Lavoro»: nastro di comandi a gruppi, layer, finestre affiancate (pianta, 3D, modello, verifiche, studio, norme),
 // proprietà, riga di comando e note. Disciplina come in un programma BIM: calcestruzzo, acciaio, legno o misto.
 import * as P from "./progetto.js";
-import { CLASSI_CLS } from "./materiali.js";
+import { CLASSI_CLS, areaBarra } from "./materiali.js";
 import { CLASSI_LEGNO } from "./legno.js";
 import { NORME, norma, confrontaCombinazioni } from "./normative.js";
 import { icona } from "./icone.js";
 import { traveCA } from "./verifiche_ca.js";
+import { esercizioTrave, CATEGORIE, AMBIENTI } from "./esercizio_ca.js";
+import { verificaFrecce, LIMITI_FRECCE } from "./deformabilita.js";
 import { pilastroCA, dominioMN, svgDominio } from "./verifiche_pilastri.js";
 import { astaAcciaio, ACCIAI_CARPENTERIA, PROFILI as PROFILI_VERIFICA } from "./verifiche_acciaio.js";
 import { creaVista3D, COLORI } from "./lavoro3d.js";
@@ -338,9 +340,9 @@ function sollecitazioni(p, e, valido = calcoloValido(p)) {
   return {
     mano: a, calc: c,
     MEd: mano("MEd") ? [{ M: a.MEd, lato: "a mano", da: "scritto a mano" }] : c ? [
-      { M: c.Mpos, lato: "campata, fibre inferiori tese", da: c.da.Mpos },
-      { M: c.Mneg_i, lato: "appoggio iniziale, fibre superiori tese", da: c.da.Mneg_i },
-      { M: c.Mneg_j, lato: "appoggio finale, fibre superiori tese", da: c.da.Mneg_j }].filter((x) => x.M > 1e-9) : [],
+      { M: c.Mpos, k: "Mpos", lato: "campata, fibre inferiori tese", da: c.da.Mpos },
+      { M: c.Mneg_i, k: "Mneg_i", lato: "appoggio iniziale, fibre superiori tese", da: c.da.Mneg_i },
+      { M: c.Mneg_j, k: "Mneg_j", lato: "appoggio finale, fibre superiori tese", da: c.da.Mneg_j }].filter((x) => x.M > 1e-9) : [],
     VEd: mano("VEd") ? a.VEd : c?.VEd ?? 0,
     NEd: mano("NEd") ? a.NEd : c ? (c.NEd > 1e-9 ? c.NEd : -c.Nt) : 0,
     L0: a.L0, fonte: c && !["MEd", "VEd", "NEd"].every(mano) ? `inviluppo del calcolo (${c.telai.join(", ")})` : "scritte a mano",
@@ -382,6 +384,18 @@ function verificaPilastroCA(p, e, valido) {
     },
   };
 }
+/** Frecce di una trave dall'inviluppo del calcolo (combinazione caratteristica), con i limiti della Tab. 4.2.XII scelti nelle Preferenze. */
+function frecceTrave(p, e, valido, ca) {
+  const fr = valido ? e.sollCalc?.freccia : null;
+  if (!fr) return null;
+  const v = verificaFrecce({ d1: fr.d1, d2: fr.d2, L: fr.L, tipo: P.esercizioDi(p).frecce });
+  const origine = { cosa: "Abbassamenti dal calcolo dei telai", formula: `rispetto alla corda fra gli estremi della trave, L = ${fmt(fr.L)} m: δ1 = ${fmt(fr.d1, 2)} mm dai permanenti, δ2 = ${fmt(fr.d2, 2)} mm dai variabili${fr.su.length ? ` sulle travi ${fr.su.join(", ")}` : ""} (che abbassano la sezione), a x = ${fmt(fr.x, 2)} m`, fonte: "NTC 2018 §4.2.4.2.1, [2.5.2]" };
+  return {
+    v, gruppo: [`Spostamenti verticali${ca ? " (freccia elastica, sezione intera)" : ""}`, [origine, ...v.passi]],
+    testo: `; freccia ${fmt(v.dmax, 1)} mm (limite ${fmt(v.limMax, 1)})`,
+    avvisi: ca ? ["Freccia del c.a. calcolata in campo elastico con la sezione intera di calcestruzzo (Ecm): fessurazione e viscosità la aumentano, quindi il valore reale è maggiore. Se la verifica non passa qui, non passa nemmeno con il calcolo completo (NTC 2018 §4.1.2.2.2)."] : [],
+  };
+}
 function verificaElemento(p, e, valido) {
   if ((e.materiale ?? "ca") === "ca" && p.pilastri.includes(e)) return verificaPilastroCA(p, e, valido);
   const s = sollecitazioni(p, e, valido), mat = e.materiale ?? "ca", trave = p.travi.includes(e);
@@ -396,11 +410,18 @@ function verificaElemento(p, e, valido) {
     const ps = r[0].r.progettoStaffe?.scelta, st = r[0].r.staffe;
     const sigla = (l) => l.startsWith("campata") ? " inf." : l.startsWith("appoggio iniziale") ? " sup. i" : l.startsWith("appoggio finale") ? " sup. j" : " tesi";
     const ferri = r.map(({ m, r: x }) => `${x.barre.n} φ${x.barre.phi}${sigla(m.lato)}`).join(" · ");
+    // stati limite di esercizio con i ferri scelti: solo con i momenti del calcolo (combinazioni rara, frequente, quasi permanente)
+    const sle = valido && e.sollSLE && !s.mano.MEd ? e.sollSLE : null, es = P.esercizioDi(p);
+    const eser = sle ? r.filter(({ m }) => m.k).map(({ m, r: x }) => ({ m, v: esercizioTrave({ b: sz.b * 10, h: sz.h * 10, d: x.d, dp: x.dp, As: x.barre.area, Asp: x.montaggio.n * areaBarra(x.montaggio.phi), phi: x.barre.phi, c: 38, interasse: x.barre.n > 1 ? (sz.b * 10 - 2 * 38 - x.barre.phi) / (x.barre.n - 1) : sz.b * 10,
+      momenti: { rara: sle.rara[m.k], frequente: sle.frequente[m.k], quasiPermanente: sle.quasiPermanente[m.k] }, cls: p.cls, acc: p.acciaio, ambiente: es.ambiente }) })) : [];
+    const fc = frecceTrave(p, e, valido, true);
+    const avvisiSLE = sle ? [`Esercizio: categoria ${es.categoria} (Tab. 2.5.I), condizioni ${es.ambiente}, armatura poco sensibile; copriferro delle barre 38 mm (30 + staffa φ8); n = 15.`]
+      : ["Verifiche di esercizio (tensioni e fessure) solo con i momenti del calcolo dei telai: con il momento scritto a mano mancano le combinazioni rara, frequente e quasi permanente."];
     return {
-      riassunto: `${ferri}${ps ? `; staffe φ${ps.phi}/${ps.s}` : ""}`, sfruttamento: Math.max(...r.map((x) => x.r.sfruttamento)), fonte: s.fonte,
-      dettaglio: r.map(({ m, r: x }) => `MEd ${fmt(m.M)} kNm${m.lato ? ` (${m.lato}${m.da && m.da !== "scritto a mano" ? `, da ${m.da}` : ""})` : ""} → MRd ${fmt(x.flessione.MRd)} kNm`).join("; ") + (st ? `; VEd ${fmt(s.VEd)} kN → VRd ${fmt(st.VRd)} kN` : ""),
-      gruppi: [...r.flatMap(({ m, r: x }) => [[`Progetto dei ferri tesi${m.lato ? `, ${m.lato}` : ""}`, x.progetto.passi], [`Verifica a flessione con i ferri scelti (d = ${fmt(x.d, 1)} mm)`, x.flessione.passi]]), ["Taglio senza staffe", r[0].r.senzaStaffe.passi], ...(r[0].r.progettoStaffe ? [["Progetto delle staffe", r[0].r.progettoStaffe.passi], ["Verifica a taglio con le staffe", st.passi]] : [])],
-      avvisi: [...new Set(r.flatMap((x) => x.r.avvisi)), ...avvisiCalc],
+      riassunto: `${ferri}${ps ? `; staffe φ${ps.phi}/${ps.s}` : ""}`, sfruttamento: Math.max(...r.map((x) => x.r.sfruttamento), ...eser.map((x) => x.v.sfruttamento), fc?.v.sfruttamento ?? 0), fonte: s.fonte,
+      dettaglio: r.map(({ m, r: x }) => `MEd ${fmt(m.M)} kNm${m.lato ? ` (${m.lato}${m.da && m.da !== "scritto a mano" ? `, da ${m.da}` : ""})` : ""} → MRd ${fmt(x.flessione.MRd)} kNm`).join("; ") + (st ? `; VEd ${fmt(s.VEd)} kN → VRd ${fmt(st.VRd)} kN` : "") + eser.map(({ m, v }) => `; esercizio ${m.lato.split(",")[0]}: σc ${fmt(v.tensioni.rara.sc, 1)} N/mm², wk ${fmt(v.fessure.quasiPermanente.wk, 2)} mm`).join("") + (fc?.testo ?? ""),
+      gruppi: [...r.flatMap(({ m, r: x }) => [[`Progetto dei ferri tesi${m.lato ? `, ${m.lato}` : ""}`, x.progetto.passi], [`Verifica a flessione con i ferri scelti (d = ${fmt(x.d, 1)} mm)`, x.flessione.passi]]), ["Taglio senza staffe", r[0].r.senzaStaffe.passi], ...(r[0].r.progettoStaffe ? [["Progetto delle staffe", r[0].r.progettoStaffe.passi], ["Verifica a taglio con le staffe", st.passi]] : []), ...eser.map(({ m, v }) => [`Stati limite di esercizio, ${m.lato}`, v.passi]), ...(fc ? [fc.gruppo] : [])],
+      avvisi: [...new Set(r.flatMap((x) => x.r.avvisi)), ...avvisiCalc, ...avvisiSLE, ...new Set(eser.flatMap((x) => x.v.avvisi)), ...(fc?.avvisi ?? [])],
     };
   }
   if (mat === "acciaio") {
@@ -409,10 +430,11 @@ function verificaElemento(p, e, valido) {
     const L0 = s.L0 ?? (trave ? 0 : P.piano(p, e.piano).quota - (P.pianoSotto(p, e.piano)?.quota ?? 0));
     const MEd = Math.max(0, ...s.MEd.map((m) => Math.abs(m.M)));
     const r = astaAcciaio({ profilo: nome, acciaio: CARPENTERIA(), NEd: s.NEd, MEd, VEd: s.VEd, L0 });
+    const fc = trave ? frecceTrave(p, e, valido, false) : null;
     return {
-      riassunto: `${nome} ${CARPENTERIA()}, classe ${r.sezione.classe}`, sfruttamento: r.sfruttamento, fonte: s.fonte,
-      dettaglio: `NEd ${fmt(s.NEd)} kN, MEd ${fmt(MEd)} kNm, VEd ${fmt(s.VEd)} kN → Mc,Rd ${fmt(r.sezione.Mc)} kNm, Vc,Rd ${fmt(r.sezione.Vc)} kN${r.instabilita ? `, Nb,Rd ${fmt(r.instabilita.Nb)} kN (L0 = ${fmt(L0)} m)` : ""}`,
-      gruppi: [["Resistenza della sezione", r.sezione.passi], ...(r.instabilita ? [["Instabilità dell'asta compressa", r.instabilita.passi.slice(4)]] : [])],
+      riassunto: `${nome} ${CARPENTERIA()}, classe ${r.sezione.classe}`, sfruttamento: Math.max(r.sfruttamento, fc?.v.sfruttamento ?? 0), fonte: s.fonte,
+      dettaglio: `NEd ${fmt(s.NEd)} kN, MEd ${fmt(MEd)} kNm, VEd ${fmt(s.VEd)} kN → Mc,Rd ${fmt(r.sezione.Mc)} kNm, Vc,Rd ${fmt(r.sezione.Vc)} kN${r.instabilita ? `, Nb,Rd ${fmt(r.instabilita.Nb)} kN (L0 = ${fmt(L0)} m)` : ""}${fc?.testo ?? ""}`,
+      gruppi: [["Resistenza della sezione", r.sezione.passi], ...(r.instabilita ? [["Instabilità dell'asta compressa", r.instabilita.passi.slice(4)]] : []), ...(fc ? [fc.gruppo] : [])],
       avvisi: [...r.avvisi, ...avvisiCalc],
     };
   }
@@ -454,8 +476,14 @@ async function calcolaTelai() {
     const ctrl = P.controlloPiedi(p, esiti);
     if (!ctrl.ok) throw new Error(`Controllo globale non riuscito: al piede dei pilastri arrivano G = ${fmt(ctrl.somma.G)} e Q = ${fmt(ctrl.somma.Q)} kN, i carichi sono G = ${fmt(ctrl.totale.G)} e Q = ${fmt(ctrl.totale.Q)} kN. Risultati scartati.`);
     const inv = P.inviluppo(esiti, { coeff, pesi }), nCasi = esiti.reduce((s, e) => s + e.casi, 0);
+    // combinazioni di esercizio: stesso inviluppo con G = 1 e i variabili moltiplicati per 1, ψ1 o ψ2 dove peggiorano l'effetto
+    const sle = Object.fromEntries(Object.entries(P.coefficientiEsercizio(p)).map(([k, c]) => [k, P.inviluppo(esiti, { coeff: c, pesi })]));
     modifica((q) => {
-      for (const e of [...q.travi, ...q.pilastri]) { if (inv[e.id]) e.sollCalc = inv[e.id]; else delete e.sollCalc; }
+      for (const e of [...q.travi, ...q.pilastri]) {
+        if (inv[e.id]) e.sollCalc = inv[e.id]; else delete e.sollCalc;
+        if (inv[e.id] && q.travi.includes(e)) e.sollSLE = Object.fromEntries(Object.entries(sle).map(([k, v]) => [k, { Mpos: v[e.id].Mpos, Mneg_i: v[e.id].Mneg_i, Mneg_j: v[e.id].Mneg_j }]));
+        else delete e.sollSLE;
+      }
       q.calcolo = { firma, data: new Date().toISOString(), telai: esiti.length, casi: nCasi, metodo: `γG = ${coeff.G.map((g) => fmt(g)).join(" o ")}, γQ = ${fmt(coeff.Q)} sulle travi che peggiorano l'effetto, ${coeff.parti + 1} sezioni per asta (${coeff.rif})` };
     });
     eco(`Calcolati ${esiti.length} telai, ${nCasi} casi di carico uno per uno, equilibrio verificato in ognuno; al piede dei pilastri arrivano tutti i carichi (G = ${fmt(ctrl.totale.G)} kN, Q = ${fmt(ctrl.totale.Q)} kN). Sollecitazioni aggiornate nella vista Elementi.`);
@@ -705,6 +733,7 @@ function preferenze(nuovoLavoro, scheda = "Generali") {
   if (!nuovoLavoro) {
     f.titolo.value = p.titolo; f.norma.value = p.norma; f.cls.value = p.cls; f.acciaio.value = p.acciaio; f.legno.value = p.legno ?? "GL24h";
     f.gG.value = p.combinazione.G; f.gQ.value = p.combinazione.Q;
+    const es = P.esercizioDi(p); f.categoria.value = es.categoria; f.ambiente.value = es.ambiente; f.frecce.value = es.frecce;
     const u = p.uso ?? {}; f.tipo.value = u.tipo ?? 2; f.VN.value = u.VN ?? 50; f.classe.value = u.classe ?? "II";
     for (const k of ["nome", "lat", "lon", "quota", "nord", "crs"]) f[k].value = p.sito[k] ?? "";
   }
@@ -719,7 +748,7 @@ function confermaPref() {
   const f = $("pref"), n = (k) => (f[k].value === "" ? null : numero(f[k].value));
   const uso = { tipo: numero(f.tipo.value), VN: numero(f.VN.value), classe: f.classe.value };
   const dati = { titolo: f.titolo.value || "Nuovo lavoro", norma: f.norma.value, cls: f.cls.value, acciaio: f.acciaio.value, legno: f.legno.value, uso,
-    combinazione: { G: numero(f.gG.value), Q: numero(f.gQ.value) },
+    combinazione: { G: numero(f.gG.value), Q: numero(f.gQ.value) }, esercizio: { categoria: f.categoria.value, ambiente: f.ambiente.value, frecce: f.frecce.value },
     sito: { nome: f.nome.value, lat: n("lat"), lon: n("lon"), quota: n("quota") ?? 0, nord: n("nord") ?? 0, crs: f.crs.value } };
   try {
     P.periodoRiferimento(uso);
@@ -768,6 +797,10 @@ f.norma.onchange = () => { const n = norma(f.norma.value); f.gG.value = n.combin
 for (const t of P.TIPI_COSTRUZIONE) f.tipo.add(new Option(`${t.tipo} · ${t.nome} (VN ≥ ${t.VN})`, t.tipo));
 for (const [k, u] of Object.entries(P.CLASSI_USO)) f.classe.add(new Option(`${k} · ${u.nome} (CU ${fmt(u.CU)})`, k));
 f.tipo.value = 2; f.classe.value = "II";
+for (const [k, c] of Object.entries(CATEGORIE)) f.categoria.add(new Option(`${c.nome} (ψ1 ${fmt(c.psi[1])}, ψ2 ${fmt(c.psi[2])})`, k));
+for (const [k, v] of Object.entries(AMBIENTI)) f.ambiente.add(new Option(`${k[0].toUpperCase() + k.slice(1)} (${v})`, k));
+for (const [k, t] of Object.entries(LIMITI_FRECCE)) f.frecce.add(new Option(`${t.nome} (L/${t.max}${t.d2 ? `, δ2 L/${t.d2}` : ""})`, k));
+f.categoria.value = "A"; f.ambiente.value = "ordinarie"; f.frecce.value = "solaio";
 f.tipo.onchange = () => { f.VN.value = P.TIPI_COSTRUZIONE.find((t) => t.tipo === numero(f.tipo.value)).VN; mostraVR(); };
 f.VN.oninput = f.classe.onchange = mostraVR;
 const sl = crea("label", { textContent: "Legno strutturale " }), sLegno = crea("select", { name: "legno" });
