@@ -2,6 +2,7 @@ import { disegna, num } from "./disegno.js";
 import { casiReali, esempi, vuoto } from "./esempi.js";
 import { inserisci } from "./comandi.js";
 import { creaMatita } from "./matita.js";
+import { componiFile, leggiFile, nomeFile, scaricaFile, scegliFile } from "./file.js";
 import { disegnaGrafico, esportaSVG, GRANDEZZE, serieAsta, serieConfronto, serieFila } from "./grafici.js";
 
 const $ = (id) => document.getElementById(id);
@@ -10,6 +11,7 @@ const viste = { Carichi: "Carichi", Deformata: "Deformata", N: "N sforzo normale
 let worker, dati, vista = "M", occupato = false, pronto = false, fermato = false;
 let ultimo = "";        // testo inviato al motore
 let testoDati = null;   // testo a cui corrispondono i dati mostrati
+let daLeggere = false;  // script aperto da un file: parte solo quando l'utente preme Calcola
 let gesto = null;       // comandi del mouse in attesa di esito
 
 // --- motore ---
@@ -18,7 +20,7 @@ function avvia() {
   $("stato").textContent = "Avvio del motore… la prima volta può servire qualche secondo.";
   worker = new Worker("motore.js", { type: "module" });
   worker.onmessage = ({ data }) => {
-    if (data.tipo === "pronto") { pronto = true; $("stato").textContent = "Pronto."; $("calcola").disabled = false; if (!dati && !fermato) calcola(); }
+    if (data.tipo === "pronto") { pronto = true; $("stato").textContent = "Pronto."; $("calcola").disabled = false; if (!dati && !fermato && !daLeggere) calcola(); }
     else if (data.tipo === "avvio-fallito") fallito(data.errore);
     else finito(data);
   };
@@ -31,6 +33,7 @@ function fallito(dettaglio) {
 function calcola() {
   if (!pronto || occupato) return;
   occupato = true;
+  if (daLeggere) { daLeggere = false; matita.avvisa(null); salva(); }
   $("calcola").disabled = true; $("ferma").hidden = false;
   $("stato").textContent = "Calcolo in corso…";
   ultimo = $("script").value;
@@ -232,6 +235,23 @@ $("esempi").onchange = (e) => {
   nuovo = true;
   scrivi(testo);
 };
+$("salva").onclick = () => {
+  const testo = $("script").value;
+  if (!testo.trim()) return errore("Lo script è vuoto: non c'è niente da salvare.");
+  const nome = testo === testoDati ? dati?.nome : testo.match(/Modello\(\s*(["'])(.*?)\1/)?.[2];
+  scaricaFile(nomeFile(nome || "calcolo"), componiFile("calcolo", { script: testo }));
+};
+$("apri").onclick = () => scegliFile(({ nome, testo }) => {
+  try {
+    if (occupato) throw new Error("il calcolo è in corso, riprova quando è finito.");
+    const { script } = leggiFile(testo, "calcolo", nome);
+    registra(); $("script").value = script; registra();
+    daLeggere = nuovo = true;
+    spiega(); errore(""); superato(true);
+    matita.avvisa(`Aperto ${nome}. È un programma: leggilo e, se ti fidi di chi l'ha scritto, premi Calcola. Con Annulla torni a quello di prima.`);
+  } catch (e) { errore(`${nome}: ${e.message}`); }
+}, ".json,.py,application/json");
+addEventListener("keydown", (e) => { if (e.key === "s" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $("salva").click(); } });
 registra();
 $("script").oninput = () => { salva(); pulsantiStoria(); annullaB.disabled = false; if (dati) superato($("script").value !== testoDati); };
 $("script").onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); calcola(); } };

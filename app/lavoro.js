@@ -21,6 +21,7 @@ import { astaRettangolare, nomeRettangolare } from "./tubi_rettangolari.js";
 import { nomeSaldato } from "./saldati.js";
 import { creaVista3D, COLORI } from "./lavoro3d.js";
 import { schedaHtml } from "./scheda.js";
+import { componiFile, leggiFile, nomeFile, scaricaFile, scegliFile } from "./file.js";
 
 const $ = (id) => document.getElementById(id);
 const NS = "http://www.w3.org/2000/svg";
@@ -1008,22 +1009,22 @@ function confermaPref() {
 
 // --- file ---
 function salvaFile() {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(stato.p, null, 1)], { type: "application/json" }));
-  Object.assign(document.createElement("a"), { href: url, download: `${stato.p.titolo.replace(/[^\w-]+/g, "_")}.travemaestra.json` }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  scaricaFile(nomeFile(stato.p.titolo), componiFile("lavoro", stato.p));
+  eco(`Lavoro «${stato.p.titolo}» salvato fra i file scaricati.`);
 }
-function apriFile() {
-  const i = Object.assign(document.createElement("input"), { type: "file", accept: ".json,application/json" });
-  i.onchange = async () => {
-    try {
-      const d = JSON.parse(await i.files[0].text());
-      if (!Array.isArray(d.piani) || !Array.isArray(d.fili)) throw new Error("Il file non è un lavoro di TraveMaestra.");
-      modifica((p) => { for (const k of Object.keys(p)) delete p[k]; Object.assign(p, d); });
-      stato.piano = stato.p.piani.at(-1).id; aggiorna(); eco(`Aperto ${i.files[0].name}.`);
-    } catch (e) { eco(e.message, true); }
-  };
-  i.click();
-}
+const apriFile = () => scegliFile(({ nome, testo }) => {
+  try {
+    const d = leggiFile(testo, "lavoro", nome), base = P.nuovoProgetto();
+    const nuovoP = { ...base, ...d, sito: { ...base.sito, ...d.sito }, combinazione: { ...base.combinazione, ...d.combinazione }, uso: { ...base.uso, ...d.uso }, esercizio: { ...base.esercizio, ...d.esercizio } };   // i campi nati dopo il file prendono il valore normale
+    if (!NORME.some((n) => n.id === nuovoP.norma)) throw new Error(`Il file usa una norma che non conosco: ${nuovoP.norma}.`);
+    if (!CLASSI_CLS.includes(nuovoP.cls)) throw new Error(`Classe di calcestruzzo sconosciuta: ${nuovoP.cls}.`);
+    P.nuovoProgetto(nuovoP); P.modelloCalcolo(nuovoP);          // prova prima di toccare il lavoro aperto
+    stato.sel = null;
+    const fatto = modifica((p) => { for (const k of Object.keys(p)) delete p[k]; Object.assign(p, nuovoP); return true; });
+    if (!fatto) return salvaMemoria();
+    stato.piano = stato.p.piani.at(-1).id; aggiorna(); eco(`Aperto ${nome}. Con Annulla torni al lavoro di prima.`);
+  } catch (e) { eco(`${nome}: ${e.message}`, true); }
+});
 
 // --- avvio ---
 const f = $("pref");
@@ -1055,6 +1056,7 @@ $("pref-ok").onclick = confermaPref;
 for (const b of document.querySelectorAll("[data-lato]")) b.onclick = () => { stato.lato = b.dataset.lato; disegnaLato(); };
 $("riga").onsubmit = (ev) => { ev.preventDefault(); scrivi($("comando").value); $("comando").value = ""; };
 document.addEventListener("keydown", (ev) => {
+  if (ev.ctrlKey && ev.key === "s") { ev.preventDefault(); return salvaFile(); }
   if (ev.target.closest?.("input, select, textarea, dialog")) return;
   if (ev.ctrlKey && ev.key === "z") { ev.preventDefault(); annulla(); }
   else if (ev.ctrlKey && ev.key === "y") { ev.preventDefault(); ripeti(); }

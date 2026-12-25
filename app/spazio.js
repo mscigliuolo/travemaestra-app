@@ -3,6 +3,7 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import * as S from "./spazio_modello.js";
+import { componiFile, leggiFile, nomeFile, scaricaFile, scegliFile } from "./file.js";
 
 const $ = (id) => document.getElementById(id);
 const MEMORIA = "spazio3d";
@@ -305,17 +306,11 @@ function ripeti() { if (storia.ripeti()) { salvaMemoria(); ricostruisci(); avvis
 function nuovo() { storia.carica(S.nuovoModello()); selezione = null; catena = null; salvaMemoria(); ricostruisci(); avvisa("Foglio nuovo. Puoi annullare per tornare indietro."); }
 $("annulla3d").onclick = annulla; $("ripeti3d").onclick = ripeti; $("nuovo3d").onclick = nuovo;
 $("esempio3d").onclick = () => { storia.carica(S.nuovoModello()); fai(() => S.griglia(m(), {}), "Edificio di esempio: due campate per una, due piani. Prova a mandare al calcolo un telaio."); vista("3d"); };
-$("esporta3d").onclick = () => {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(m(), null, 1)], { type: "application/json" }));
-  Object.assign(document.createElement("a"), { href: url, download: "modello-3d.json" }).click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-};
-$("importa3d").onchange = async (ev) => {
-  const f = ev.target.files[0]; if (!f) return;
-  try { const d = JSON.parse(await f.text()); if (!Array.isArray(d.nodi) || !Array.isArray(d.elementi) || !Array.isArray(d.layers)) throw new Error(); d.carichi ??= []; d.contatore ??= { N: d.nodi.length, E: d.elementi.length }; storia.carica(d); selezione = null; salvaMemoria(); ricostruisci(); adatta(); avvisa(`Caricato ${f.name}.`); }
-  catch { avvisa("Il file non è un modello 3D di TraveMaestra.", true); }
-  ev.target.value = "";
-};
+$("esporta3d").onclick = () => scaricaFile(nomeFile("modello 3D"), componiFile("spazio", m()));
+$("importa3d").onclick = () => scegliFile(({ nome, testo }) => {
+  try { storia.carica(leggiFile(testo, "spazio", nome)); selezione = null; catena = null; salvaMemoria(); ricostruisci(); adatta(); avvisa(`Aperto ${nome}. Con Annulla torni al modello di prima.`); }
+  catch (e) { avvisa(`${nome}: ${e.message}`, true); }
+});
 $("nuovoLayer").onsubmit = (ev) => { ev.preventDefault(); const i = ev.target.elements.nome; fai(() => S.nuovoLayer(m(), i.value), `Nuovo layer ${i.value}.`); i.value = ""; };
 function calcola() {
   const y = numero($("piano").value);
